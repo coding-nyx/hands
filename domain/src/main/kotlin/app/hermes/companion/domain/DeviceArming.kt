@@ -20,6 +20,10 @@ object DeviceArming {
     fun beginExec(current: DeviceArm): DeviceArm =
         if (current == DeviceArm.ARMED) DeviceArm.EXECUTING else current
 
+    /** Null when consent changed after policy authorization; callers must fail closed. */
+    fun beginExecIfAuthorized(authorized: DeviceArm, current: DeviceArm): DeviceArm? =
+        if (current == authorized) beginExec(current) else null
+
     fun endExec(current: DeviceArm): DeviceArm =
         if (current == DeviceArm.EXECUTING) DeviceArm.ARMED else current
 }

@@ -98,7 +98,7 @@ object AgentTranscript {
             is AgentEvent.Error -> st.copy(lastError = event.message)
             is AgentEvent.Exit -> st.copy(
                 messages = closeStreaming(st.messages), turnActive = false, approval = null, exited = true, exitCode = event.exitCode,
-                lastError = if (event.exitCode != null && event.exitCode != 0) event.stderr.ifBlank { "exited ${event.exitCode}" } else st.lastError,
+                lastError = if (event.exitCode != null && event.exitCode != 0) event.stderr.ifBlank { "Ended with exit code ${event.exitCode}" } else st.lastError,
             )
         }
     }

@@ -19,6 +19,12 @@ class DeviceArmingTest {
     }
 
     @Test
+    fun staleAuthorizationCannotResurrectAUserDisarm() {
+        assertEquals(null, DeviceArming.beginExecIfAuthorized(DeviceArm.ARMED, DeviceArm.DISARMED))
+        assertEquals(DeviceArm.DISARMED, DeviceArming.endExec(DeviceArm.DISARMED))
+    }
+
+    @Test
     fun armThenExecThenDisarm() {
         val armed = DeviceArming.arm(DeviceArm.DISARMED)
         assertEquals(DeviceArm.ARMED, armed)

@@ -1,53 +1,68 @@
 package app.hermes.companion.design
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
-import androidx.compose.material3.Shapes
-import androidx.compose.ui.unit.dp
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import app.hermes.companion.model.AppearanceMode
+import app.hermes.companion.model.InterfaceStyle
 
-private fun companionScheme() = (if (CompanionColor.dark) darkColorScheme() else androidx.compose.material3.lightColorScheme()).copy(
-    primary = CompanionColor.Signal, onPrimary = CompanionColor.Void,
-    primaryContainer = CompanionColor.SignalDim, onPrimaryContainer = CompanionColor.Text,
-    secondary = CompanionColor.Signal, onSecondary = CompanionColor.Void,
-    secondaryContainer = CompanionColor.SignalDim, onSecondaryContainer = CompanionColor.Text,
-    tertiary = CompanionColor.Accent, onTertiary = CompanionColor.Void,
-    background = CompanionColor.Void, onBackground = CompanionColor.Text,
-    surface = CompanionColor.Void, onSurface = CompanionColor.Text,
-    surfaceVariant = CompanionColor.VoidElevated, onSurfaceVariant = CompanionColor.TextDim,
-    surfaceContainer = CompanionColor.VoidElevated,
-    surfaceContainerLow = CompanionColor.VoidElevated,
-    surfaceContainerHigh = CompanionColor.VoidElevated,
-    surfaceContainerHighest = CompanionColor.VoidSurface,
-    outline = CompanionColor.LineStrong, outlineVariant = CompanionColor.Line,
-    error = CompanionColor.Danger, onError = CompanionColor.Void,
-    scrim = androidx.compose.ui.graphics.Color.Black,
+fun resolveDarkAppearance(mode: AppearanceMode, systemDark: Boolean): Boolean =
+    mode == AppearanceMode.DARK || (mode == AppearanceMode.SYSTEM && systemDark)
+
+private fun companionScheme(tokens: CompanionTokens) = with(tokens.colors) {
+    (if (tokens.dark) darkColorScheme() else lightColorScheme()).copy(
+        primary = action, onPrimary = onAction,
+        primaryContainer = surfaceMuted, onPrimaryContainer = textPrimary,
+        secondary = action, onSecondary = onAction,
+        secondaryContainer = surfaceMuted, onSecondaryContainer = textPrimary,
+        tertiary = action, onTertiary = onAction,
+        tertiaryContainer = surfaceMuted, onTertiaryContainer = textPrimary,
+        background = background, onBackground = textPrimary,
+        surface = surface, onSurface = textPrimary,
+        surfaceVariant = surfaceMuted, onSurfaceVariant = textSecondary,
+        surfaceContainer = surface, surfaceContainerLowest = background,
+        surfaceContainerLow = surface, surfaceContainerHigh = surfaceElevated,
+        surfaceContainerHighest = surfaceMuted,
+        surfaceBright = surfaceElevated, surfaceDim = background, surfaceTint = ink,
+        outline = borderStrong, outlineVariant = border,
+        error = danger, onError = onDanger,
+        errorContainer = dangerContainer, onErrorContainer = danger,
+        scrim = scrim,
+    )
+}
+
+private fun companionTypography(roles: CompanionTypographyTokens) = Typography(
+    displayLarge = roles.display, displayMedium = roles.display, displaySmall = roles.display,
+    headlineLarge = roles.display, headlineMedium = roles.display, headlineSmall = roles.title,
+    titleLarge = roles.title, titleMedium = roles.barTitle, titleSmall = roles.label,
+    bodyLarge = roles.body, bodyMedium = roles.body, bodySmall = roles.caption,
+    labelLarge = roles.label, labelMedium = roles.caption, labelSmall = roles.caption,
 )
-private fun companionTypography() = Typography(
-    displayLarge = CompanionType.Display.copy(color = androidx.compose.ui.graphics.Color.Unspecified), displayMedium = CompanionType.Display.copy(color = androidx.compose.ui.graphics.Color.Unspecified), displaySmall = CompanionType.Display.copy(color = androidx.compose.ui.graphics.Color.Unspecified),
-    headlineLarge = CompanionType.Display.copy(color = androidx.compose.ui.graphics.Color.Unspecified), headlineMedium = CompanionType.Display.copy(color = androidx.compose.ui.graphics.Color.Unspecified), headlineSmall = CompanionType.Title.copy(color = androidx.compose.ui.graphics.Color.Unspecified),
-    titleLarge = CompanionType.Title.copy(color = androidx.compose.ui.graphics.Color.Unspecified), titleMedium = CompanionType.Body.copy(color = androidx.compose.ui.graphics.Color.Unspecified, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium),
-    titleSmall = CompanionType.Label.copy(color = androidx.compose.ui.graphics.Color.Unspecified),
-    bodyLarge = CompanionType.Body.copy(color = androidx.compose.ui.graphics.Color.Unspecified), bodyMedium = CompanionType.Body.copy(color = androidx.compose.ui.graphics.Color.Unspecified), bodySmall = CompanionType.Caption.copy(color = androidx.compose.ui.graphics.Color.Unspecified),
-    labelLarge = CompanionType.Label.copy(color = androidx.compose.ui.graphics.Color.Unspecified), labelMedium = CompanionType.Caption.copy(color = androidx.compose.ui.graphics.Color.Unspecified), labelSmall = CompanionType.Caption.copy(color = androidx.compose.ui.graphics.Color.Unspecified),
-)
+
+/** Legacy local retained for callers while the single token object is the theme source. */
 val LocalCompanionColors = staticCompositionLocalOf { CompanionColor }
 
 @Composable
-fun CompanionTheme(content: @Composable () -> Unit) {
-    // Subscribe to configuration so the resource-backed palette and text styles refresh together.
-    androidx.compose.ui.platform.LocalConfiguration.current
+fun CompanionTheme(
+    mode: AppearanceMode = AppearanceMode.SYSTEM,
+    interfaceStyle: InterfaceStyle = InterfaceStyle.DEFAULT,
+    content: @Composable () -> Unit,
+) {
+    val dark = resolveDarkAppearance(mode, isSystemInDarkTheme())
+    val tokens = remember(dark, interfaceStyle) { companionTokens(dark, interfaceStyle) }
     CompositionLocalProvider(
+        LocalCompanionTokens provides tokens,
         LocalCompanionColors provides CompanionColor,
-        LocalCompanionMotion provides rememberCompanionMotion(),
-        androidx.compose.material3.LocalContentColor provides CompanionColor.Text,
+        LocalCompanionMotion provides rememberCompanionMotion(tokens.decorativeMotion),
+        androidx.compose.material3.LocalContentColor provides tokens.colors.textPrimary,
     ) {
-        MaterialTheme(colorScheme = companionScheme(), typography = companionTypography(),
-            shapes = Shapes(extraSmall = androidx.compose.foundation.shape.CutCornerShape(4.dp), small = androidx.compose.foundation.shape.CutCornerShape(6.dp),
-                medium = androidx.compose.foundation.shape.CutCornerShape(10.dp), large = androidx.compose.foundation.shape.CutCornerShape(14.dp), extraLarge = androidx.compose.foundation.shape.CutCornerShape(18.dp)),
-            content = content)
+        MaterialTheme(colorScheme = companionScheme(tokens), typography = companionTypography(tokens.typography),
+            shapes = tokens.shapes.materialShapes, content = content)
     }
 }

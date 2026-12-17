@@ -329,6 +329,44 @@ class CompanionAccessibilityService : AccessibilityService() {
         return dispatchAndAwaitGesture(GestureDescription.Builder().addStroke(stroke).build(), 50L)
     }
 
+    fun longClick(node: SnapshotNode, durationMs: Long = 650L): Boolean {
+        if (node.bounds.size < 4) return false
+        val x = (node.bounds[0] + node.bounds[2]) / 2f
+        val y = (node.bounds[1] + node.bounds[3]) / 2f
+        return longClickAt(x, y, durationMs)
+    }
+
+    fun longClickAt(x: Float, y: Float, durationMs: Long = 650L): Boolean {
+        val dur = durationMs.coerceIn(300L, 3_000L)
+        val path = Path().apply { moveTo(x, y) }
+        val stroke = GestureDescription.StrokeDescription(path, 0, dur)
+        return dispatchAndAwaitGesture(GestureDescription.Builder().addStroke(stroke).build(), dur)
+    }
+
+    fun doubleTap(node: SnapshotNode): Boolean {
+        if (node.bounds.size < 4) return false
+        val x = (node.bounds[0] + node.bounds[2]) / 2f
+        val y = (node.bounds[1] + node.bounds[3]) / 2f
+        return doubleTapAt(x, y)
+    }
+
+    fun doubleTapAt(x: Float, y: Float): Boolean {
+        val p1 = Path().apply { moveTo(x, y) }
+        val p2 = Path().apply { moveTo(x, y) }
+        val s1 = GestureDescription.StrokeDescription(p1, 0, 40)
+        val s2 = GestureDescription.StrokeDescription(p2, 95, 40)
+        return dispatchAndAwaitGesture(GestureDescription.Builder().addStroke(s1).addStroke(s2).build(), 140L)
+    }
+
+    fun pinch(cx: Float, cy: Float, startRadius: Float, endRadius: Float, durationMs: Long = 350L): Boolean {
+        val dur = durationMs.coerceIn(100L, 2_000L)
+        val p1 = Path().apply { moveTo(cx - startRadius, cy); lineTo(cx - endRadius, cy) }
+        val p2 = Path().apply { moveTo(cx + startRadius, cy); lineTo(cx + endRadius, cy) }
+        val s1 = GestureDescription.StrokeDescription(p1, 0, dur)
+        val s2 = GestureDescription.StrokeDescription(p2, 0, dur)
+        return dispatchAndAwaitGesture(GestureDescription.Builder().addStroke(s1).addStroke(s2).build(), dur)
+    }
+
     fun swipe(spec: SwipeSpec): Boolean {
         val path = Path().apply {
             moveTo(spec.x1, spec.y1)
@@ -554,12 +592,33 @@ class CompanionAccessibilityService : AccessibilityService() {
         } finally { root.recycle() }
     }
 
+    fun submitFocused(): Boolean {
+        if (Build.VERSION.SDK_INT < 30) return false
+        requireReadableDisplay()
+        val root = rootInActiveWindow ?: return false
+        try {
+            if (!root.refresh()) return false
+            val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
+            return try {
+                focused.refresh() && focused.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+                    .also { if (it) markActionComplete() }
+            } finally { focused.recycle() }
+        } finally { root.recycle() }
+    }
+
     fun press(key: String): Boolean {
         requireReadableDisplay()
         return when (key.lowercase()) {
             "back" -> performGlobalAction(GLOBAL_ACTION_BACK)
             "home" -> performGlobalAction(GLOBAL_ACTION_HOME)
             "recents" -> performGlobalAction(GLOBAL_ACTION_RECENTS)
+            "notifications" -> performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
+            "quick_settings" -> performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
+            "split_screen" -> performGlobalAction(GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN)
+            "lock_screen" -> performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
+            "power_dialog" -> performGlobalAction(GLOBAL_ACTION_POWER_DIALOG)
+            "screenshot_key" -> performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT)
+            "enter" -> submitFocused()
             else -> false
         }.also { if (it) markActionComplete() }
     }
@@ -570,10 +629,14 @@ class CompanionAccessibilityService : AccessibilityService() {
         if (Build.VERSION.SDK_INT < 33 && !node.refresh()) return
         if (!node.isVisibleToUser) return
         if (collectingWindowId != null && node.windowId != collectingWindowId) return
-        val text = if (node.isPassword) "[private]" else DevicePrivacy.sanitize(node.text?.toString().orEmpty()
-            .ifBlank { node.contentDescription?.toString().orEmpty() }).take(80)
+        val password = node.isPassword
+        val rawDesc = if (password) "" else DevicePrivacy.sanitize(node.contentDescription?.toString().orEmpty()).take(120)
+        val rawHint = if (password) "" else DevicePrivacy.sanitize(node.hintText?.toString().orEmpty()).take(80)
+        val rawText = if (password) "[private]" else DevicePrivacy.sanitize(node.text?.toString().orEmpty()).take(160)
+        val text = rawText.ifBlank { rawDesc }
+        val resId = node.viewIdResourceName.orEmpty().take(120)
         val clickable = node.isClickable
-        if (clickable || node.isEditable || text.isNotBlank()) {
+        if (clickable || node.isLongClickable || node.isEditable || node.isCheckable || text.isNotBlank() || rawHint.isNotBlank()) {
             val box = Rect()
             node.getBoundsInScreen(box)
             val role = node.className?.toString()?.substringAfterLast('.')?.lowercase().orEmpty()
@@ -588,6 +651,18 @@ class CompanionAccessibilityService : AccessibilityService() {
                 text = text,
                 clickable = clickable,
                 bounds = listOf(box.left, box.top, box.right, box.bottom),
+                resourceId = resId,
+                contentDesc = rawDesc,
+                hint = rawHint,
+                checked = node.isChecked,
+                checkable = node.isCheckable,
+                selected = node.isSelected,
+                enabled = node.isEnabled,
+                focused = node.isFocused,
+                scrollable = node.isScrollable,
+                editable = node.isEditable,
+                longClickable = node.isLongClickable,
+                password = password,
             )
         }
         for (i in 0 until node.childCount) {

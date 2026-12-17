@@ -1,6 +1,9 @@
 package app.hermes.companion.design
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.runtime.Immutable
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,17 +15,25 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -37,8 +48,19 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-/** Visual weight of an [ActionButton]. One accent, no fills except the primary. */
-enum class ActionKind { PRIMARY, GHOST, DANGER }
+/**
+ * Visual weight of an [ActionButton]. One PRIMARY per region; SECONDARY for every other button;
+ * TERTIARY for low-weight text actions; DANGER for stop/remove/revoke. DANGER_CONFIRM is only the
+ * confirm button of an irreversible dialog (and End call in voice).
+ */
+enum class ActionKind {
+    PRIMARY, SECONDARY, TERTIARY, DANGER, DANGER_CONFIRM;
+
+    companion object {
+        @Deprecated("Use SECONDARY", ReplaceWith("ActionKind.SECONDARY"))
+        val GHOST: ActionKind = SECONDARY
+    }
+}
 
 /** Centers text inside the action's touch target instead of using text as a 48dp spacer. */
 @Composable
@@ -46,57 +68,84 @@ fun ActionText(
     text: String,
     modifier: Modifier = Modifier,
     style: TextStyle = CompanionType.Label,
-    maxLines: Int = 2,
+    maxLines: Int = Int.MAX_VALUE,
     softWrap: Boolean = true,
     overflow: TextOverflow = TextOverflow.Ellipsis,
 ) {
-    Box(modifier.heightIn(min = CompanionSpace.Touch), contentAlignment = Alignment.Center) {
+    Box(modifier.sizeIn(minWidth = CompanionSpace.Touch, minHeight = CompanionSpace.Touch), contentAlignment = Alignment.Center) {
         Text(text, style = style, maxLines = maxLines, softWrap = softWrap, overflow = overflow)
     }
 }
 
 /**
- * Shared action with a 48dp target, wrapping text and an explicit busy state.
- * Primary actions use the accent fill; secondary actions stay unfilled.
+ * Shared action with a 48dp target, a centred wrapping label and an explicit busy state.
+ * Disabled keeps the shape with a tonal fill; it never becomes an outline.
  */
 @Composable
 fun ActionButton(
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    kind: ActionKind = ActionKind.GHOST,
+    kind: ActionKind = ActionKind.SECONDARY,
     enabled: Boolean = true,
     busy: Boolean = false,
-    busyLabel: String = "…",
+    /** Label while busy; null keeps [label]. */
+    busyLabel: String? = null,
 ) {
+    val tokens = LocalCompanionTokens.current
+    val palette = tokens.colors
+    val large = androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.3f
     val active = enabled && !busy
-    val accent = when (kind) {
-        ActionKind.PRIMARY, ActionKind.GHOST -> CompanionColor.Signal
-        ActionKind.DANGER -> CompanionColor.Danger
+    var focused by remember { mutableStateOf(false) }
+    val style = actionStyle(kind, enabled, palette)
+    val shape = tokens.shapes.shape(tokens.shapes.medium)
+    val outline = when {
+        focused -> BorderStroke(2.dp, palette.focus)
+        else -> style.border
     }
-    val fg = if (!active) CompanionColor.TextMute else if (kind == ActionKind.PRIMARY) CompanionColor.Void else accent
-    val bg = if (kind == ActionKind.PRIMARY && active) CompanionColor.Signal else Color.Transparent
-    val shape = androidx.compose.foundation.shape.CutCornerShape(topEnd = 7.dp, bottomStart = 7.dp)
     Row(
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
         modifier = modifier
             .clip(shape)
-            .background(bg)
-            .border(1.dp, if (kind == ActionKind.PRIMARY && active) accent else CompanionColor.LineStrong, shape)
+            .background(style.fill)
+            .then(if (outline != null) Modifier.border(outline, shape) else Modifier)
+            .onFocusChanged { focused = it.isFocused }
             .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
             .clickable(enabled = active, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 12.dp),
+            .padding(horizontal = if (kind == ActionKind.TERTIARY) CompanionSpace.Sm else CompanionSpace.Lg, vertical = CompanionSpace.Md),
     ) {
         if (busy) {
-            SignalCursor()
+            // Drawn in the label colour: a signal block would vanish on an accent-filled button.
+            androidx.compose.material3.CircularProgressIndicator(Modifier.size(16.dp), color = style.content, strokeWidth = 2.dp)
             Spacer(Modifier.width(CompanionSpace.Sm))
         }
         Text(
-            text = if (busy) busyLabel else label,
-            style = CompanionType.Label.copy(color = fg),
-            maxLines = 2,
-            softWrap = true,
+            text = if (busy) busyLabel ?: label else label,
+            style = CompanionType.Button.copy(color = style.content),
+            textAlign = TextAlign.Center,
+            maxLines = if (large) 2 else 1,
+            softWrap = large,
+            overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+/** Resolved colours for one [ActionKind]; exposed for components that draw their own action chrome. */
+@Immutable
+data class ActionStyle(val fill: Color, val content: Color, val border: BorderStroke?)
+
+fun actionStyle(kind: ActionKind, enabled: Boolean, palette: CompanionPalette): ActionStyle {
+    if (!enabled) {
+        val fill = if (kind == ActionKind.TERTIARY) Color.Transparent else palette.surfaceMuted
+        return ActionStyle(fill, palette.textTertiary, null)
+    }
+    return when (kind) {
+        ActionKind.PRIMARY -> ActionStyle(palette.action, palette.onAction, null)
+        ActionKind.SECONDARY -> ActionStyle(palette.surfaceMuted, palette.textPrimary, null)
+        ActionKind.TERTIARY -> ActionStyle(Color.Transparent, palette.textPrimary, null)
+        ActionKind.DANGER -> ActionStyle(Color.Transparent, palette.danger, BorderStroke(1.dp, palette.danger.copy(alpha = .4f)))
+        ActionKind.DANGER_CONFIRM -> ActionStyle(palette.danger, palette.onDanger, null)
     }
 }
 
@@ -107,16 +156,19 @@ fun SectionHeader(
     modifier: Modifier = Modifier,
     trailing: (@Composable () -> Unit)? = null,
 ) {
+    val large = androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.3f
     Row(
         modifier = modifier
             .fillMaxWidth()
             .padding(vertical = CompanionSpace.Xs),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(CompanionSpace.Sm),
     ) {
         Text(
             text = title,
-            style = CompanionType.Title,
-            maxLines = 2,
+            style = CompanionType.Meta,
+            maxLines = if (large) 2 else 1,
+            softWrap = large,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
@@ -183,7 +235,7 @@ fun ToggleRow(
 }
 
 /**
- * Error / warning banner under the header. One line, mono, optional DISMISS.
+ * Error / warning banner under the header, with optional actions and wrapping text.
  * Every tab that has no error slot of its own renders host failures here instead of swallowing them.
  */
 @Composable
@@ -193,13 +245,34 @@ fun StatusStrip(
     tone: Color = CompanionColor.Danger,
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
+    secondaryActionLabel: String? = null,
+    onSecondaryAction: (() -> Unit)? = null,
 ) {
-    val shape = RoundedCornerShape(CompanionSpace.RadiusSmall)
+    val tokens = LocalCompanionTokens.current
+    val shape = tokens.shapes.shape(tokens.shapes.medium)
+    val container = Modifier
+        .clip(shape)
+        .background(CompanionColor.SurfaceElevated)
+        .border(CompanionSpace.Hairline, tone.copy(alpha = 0.4f), shape)
+    // Two actions get their own line so long notices and large text can reflow.
+    if (secondaryActionLabel != null && onSecondaryAction != null) {
+        Column(modifier.fillMaxWidth().then(container)
+            .padding(horizontal = CompanionSpace.Lg, vertical = CompanionSpace.Md),
+            verticalArrangement = Arrangement.spacedBy(CompanionSpace.Xs)) {
+            Text(text, style = CompanionType.Caption.copy(color = tone))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(CompanionSpace.Md)) {
+                if (actionLabel != null && onAction != null) {
+                    StatusStripAction(actionLabel, onAction, Modifier.weight(1f))
+                }
+                StatusStripAction(secondaryActionLabel, onSecondaryAction, Modifier.weight(1f))
+            }
+        }
+        return
+    }
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(shape)
-            .drawBehind { drawLine(tone, Offset(0f, 0f), Offset(0f, size.height), 2.dp.toPx()) }
+            .then(container)
             .padding(horizontal = CompanionSpace.Lg, vertical = CompanionSpace.Sm),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(CompanionSpace.Md),
@@ -210,15 +283,27 @@ fun StatusStrip(
             modifier = Modifier.weight(1f),
         )
         if (actionLabel != null && onAction != null) {
-            Text(
-                text = actionLabel,
-                style = CompanionType.Caption.copy(color = CompanionColor.TextDim),
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .clickable(role = Role.Button, onClick = onAction)
-                    .padding(vertical = 12.dp, horizontal = 4.dp),
-            )
+            StatusStripAction(actionLabel, onAction)
         }
+    }
+}
+
+@Composable
+private fun StatusStripAction(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = CompanionSpace.Sm),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = CompanionType.Label.copy(color = CompanionColor.Text),
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -231,7 +316,8 @@ fun SwitchingPane(
     hostName: String,
     origin: String,
     modifier: Modifier = Modifier,
-    label: String = "SWITCHING HOST",
+    label: String = hostName.ifBlank { origin.substringAfter("://") }
+        .let { if (it.isBlank()) "Connecting…" else "Switching to $it…" },
 ) {
     Column(
         modifier = modifier
@@ -242,29 +328,79 @@ fun SwitchingPane(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         RobotMark(size = 44.dp, awake = true)
-        Spacer(Modifier.height(CompanionSpace.Lg))
-        Text(
-            text = hostName.ifBlank { origin.substringAfter("://") },
-            style = CompanionType.Body,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
         FetchPane(
             label = label,
-            hint = "// probe · auth · profiles · threads",
+            hint = null,
             scanning = true,
         )
     }
 }
 
 /**
- * The companion's face: rounded head, two signal eyes, antenna. Same geometry as the launcher icon
- * so the connect and boot screens carry the identity. [awake] lights the eyes; asleep is dim.
+ * Hermes Deck emblem: tactile console plate with grounded lower rail, two message slots,
+ * and a burnt-orange signal key matching the launcher and splash vectors.
  */
 @Composable
-fun RobotMark(modifier: Modifier = Modifier, size: Dp = 56.dp, awake: Boolean = true, color: Color = CompanionColor.Signal) {
+fun DeckMark(
+    modifier: Modifier = Modifier,
+    size: Dp = 44.dp,
+    awake: Boolean = true,
+    color: Color = CompanionColor.Ink,
+) {
+    val slot = CompanionColor.OnInk
+    val signal = if (awake) CompanionColor.Signal else slot.copy(alpha = 0.45f)
+    Canvas(modifier.size(size).semantics { contentDescription = "Hermes Deck logo" }) {
+        val w = this.size.width
+        val h = this.size.height
+        // Main deck plate
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(w * 0.06f, h * 0.08f),
+            size = Size(w * 0.88f, h * 0.68f),
+            cornerRadius = CornerRadius(w * 0.15f),
+        )
+        // Lower grounded deck rail
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(w * 0.14f, h * 0.82f),
+            size = Size(w * 0.72f, h * 0.11f),
+            cornerRadius = CornerRadius(w * 0.055f),
+        )
+        // Console bars
+        drawRoundRect(
+            color = slot,
+            topLeft = Offset(w * 0.19f, h * 0.25f),
+            size = Size(w * 0.34f, h * 0.11f),
+            cornerRadius = CornerRadius(w * 0.05f),
+        )
+        drawRoundRect(
+            color = slot,
+            topLeft = Offset(w * 0.19f, h * 0.47f),
+            size = Size(w * 0.45f, h * 0.11f),
+            cornerRadius = CornerRadius(w * 0.05f),
+        )
+        // Signal keycap
+        drawRoundRect(
+            color = signal,
+            topLeft = Offset(w * 0.64f, h * 0.25f),
+            size = Size(w * 0.18f, h * 0.18f),
+            cornerRadius = CornerRadius(w * 0.055f),
+        )
+    }
+}
+
+/**
+ * Brand mark wrapper: renders [DeckMark] on the default Hermes Deck palette and preserves the
+ * signal-era robot silhouette when the token set requests [BrandSignature.SIGNAL].
+ */
+@Composable
+fun RobotMark(modifier: Modifier = Modifier, size: Dp = 56.dp, awake: Boolean = true, color: Color = CompanionColor.Ink) {
+    if (LocalCompanionTokens.current.brandSignature != BrandSignature.SIGNAL) {
+        DeckMark(modifier = modifier, size = size, awake = awake, color = color)
+        return
+    }
     val eye = if (awake) color else CompanionColor.TextMute
-    Canvas(modifier.size(size)) {
+    Canvas(modifier.size(size).semantics { contentDescription = "Hermes Deck logo" }) {
         val w = this.size.width
         val h = this.size.height
         val stroke = Stroke(width = w * 0.045f)

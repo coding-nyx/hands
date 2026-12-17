@@ -14,6 +14,21 @@ enum class ControlGlyph { BACK, SETTINGS, CLOSE, CHEVRON, CHECK, MORE, PLUS, REP
 /** Shared chrome icons use the same 24-unit geometry and stroke as the navigation dock. */
 @Composable
 fun ControlIcon(glyph: ControlGlyph, color: Color = CompanionColor.TextDim) {
+    if (LocalCompanionTokens.current.brandSignature != BrandSignature.SIGNAL) {
+        val name = when (glyph) {
+            ControlGlyph.BACK -> "arrow_back"
+            ControlGlyph.SETTINGS -> "tune"
+            ControlGlyph.CLOSE -> "close"
+            ControlGlyph.CHEVRON -> "chevron_right"
+            ControlGlyph.CHECK -> "check"
+            ControlGlyph.MORE -> "more_horiz"
+            ControlGlyph.PLUS -> "add"
+            ControlGlyph.REPLY -> "reply"
+            ControlGlyph.REFRESH -> "refresh"
+        }
+        MaterialSymbol(name, color)
+        return
+    }
     Canvas(Modifier.size(24.dp)) {
         val unit = size.minDimension / 24f
         fun line(x1: Float, y1: Float, x2: Float, y2: Float) = drawLine(color,

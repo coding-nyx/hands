@@ -17,7 +17,7 @@ class LiveOverlay(private val context: Context) {
     private var frame: View? = null
     private var chip: View? = null
 
-    fun show() {
+    fun show(keepScreenOn: Boolean = false) {
         if (!allowed(context)) return
         if (frame != null) return
         val type = if (Build.VERSION.SDK_INT >= 26)
@@ -26,7 +26,8 @@ class LiveOverlay(private val context: Context) {
         val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
             WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+            (if (keepScreenOn) WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON else 0)
         val border = View(context).apply { setBackgroundColor(SIGNAL) }
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -56,9 +57,9 @@ class LiveOverlay(private val context: Context) {
             setPadding(0, 0, 0, 0)
         }
         val chipView = TextView(context).apply {
-            text = "LIVE"
+            text = "Live"
             setTextColor(SIGNAL)
-            textSize = 10f
+            textSize = 12f
             setPadding(pad * 6, pad * 2, pad * 6, pad * 2)
             setBackgroundColor(VOID)
         }

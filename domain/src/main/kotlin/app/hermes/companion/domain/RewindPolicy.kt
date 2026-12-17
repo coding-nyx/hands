@@ -17,6 +17,27 @@ object RewindPolicy {
             !message.streaming &&
             durableRowId(message.id) != null
 
+    /**
+     * Regenerate is a rewind to the last operator turn that resubmits the same text. Only offered
+     * once that turn has a finished answer and the turn itself is durable on the host.
+     */
+    fun regenerateTarget(messages: List<ChatMessage>): ChatMessage? {
+        val idx = messages.indexOfLast { it.role == MessageRole.USER }
+        if (idx < 0) return null
+        val target = messages[idx]
+        if (!canTarget(target) || target.text.isBlank()) return null
+        val after = messages.drop(idx + 1)
+        if (after.any { it.streaming || it.toolRunning }) return null
+        if (after.none { it.role == MessageRole.ASSISTANT && !it.reasoning && it.text.isNotBlank() }) return null
+        return target
+    }
+
+    /** The answer row that carries the Regenerate action, or null when none qualifies. */
+    fun regenerableAnswerId(messages: List<ChatMessage>): String? {
+        regenerateTarget(messages) ?: return null
+        return messages.lastOrNull { it.role == MessageRole.ASSISTANT && !it.reasoning && it.text.isNotBlank() }?.id
+    }
+
     fun isFirstUserTurn(messages: List<ChatMessage>, targetId: String): Boolean {
         val first = messages.firstOrNull { it.role == MessageRole.USER && !it.queued } ?: return true
         return first.id == targetId

@@ -1,10 +1,13 @@
 <resources>
-    <style name="Theme.HermesHands" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowLightStatusBar">false</item>
-        <item name="android:statusBarColor">#0A0C10</item>
-        <item name="android:navigationBarColor">#0A0C10</item>
-        <item name="android:windowBackground">#0A0C10</item>
-        <item name="android:colorAccent">#0A84FF</item>
+    <style name="Theme.HermesHands" parent="Theme.HermesHands.Base">
+        <item name="android:statusBarColor">@color/studio_background</item>
+        <item name="android:navigationBarColor">@color/studio_background</item>
+        <item name="android:windowBackground">@color/studio_background</item>
+        <item name="android:colorPrimary">@color/studio_ink</item>
+        <item name="android:colorAccent">@color/studio_ink</item>
+        <item name="android:colorControlActivated">@color/studio_ink</item>
+        <item name="android:windowLightStatusBar">@bool/studio_light_bars</item>
+        <item name="android:windowLightNavigationBar">@bool/studio_light_bars</item>
     </style>
     <string name="a11y_description">Allows an explicitly armed agent to read and operate the main screen. Hands always offers a stop control. Shizuku and the separate agent screen are optional.</string>
     <style name="Theme.HermesHands.PrivateEntry" parent="Theme.HermesHands">

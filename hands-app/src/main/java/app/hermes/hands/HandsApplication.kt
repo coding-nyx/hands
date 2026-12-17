@@ -14,5 +14,11 @@ class HandsApplication : Application() {
         runtime = HandsRuntime(this, ShizukuController(this))
         HandsBridge.onDisarm = { runtime.disarm() }
         app.hermes.companion.device.StopStreamReceiver.onStopStream = { runtime.notifications.close() }
+        if (runtime.state.value.alwaysOn) {
+            HandsAlwaysOn.syncWatchdog(this, true)
+            if (!HandsAlwaysOn.isManuallyStopped(this) && !runtime.state.value.serving) {
+                HandsAlwaysOn.ensureRunning(this)
+            }
+        }
     }
 }

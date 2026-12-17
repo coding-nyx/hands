@@ -169,6 +169,12 @@ class ShizukuController(context: Context) : AutoCloseable {
         return requireService().foregroundPackage(displayId).takeIf { !it.isNullOrBlank() }
     }
 
+    /** True only when the bound service itself reports it enforces the deny list on installs and uninstalls. */
+    fun packageGuardCapable(): Boolean {
+        workerOnly()
+        return runCatching { JSONObject(requireService().status()).optInt("package_guard", 0) >= PackageDenyRules.GUARD_VERSION }.getOrDefault(false)
+    }
+
     private fun requireService(): IHandsService = checkNotNull(service) { "shizuku_not_connected" }
     private fun workerOnly() { check(Looper.myLooper() != Looper.getMainLooper()) { "Run Shizuku calls on a worker thread" } }
 

@@ -57,7 +57,7 @@ class ExternalHandsRenderTest {
                 onPair = {}, onCancel = {}, onRevoke = {}, onOpenHands = { opened++ })
         } }
         rule.onNodeWithTag("device.hands.owner").assertTextContains("Hands")
-        rule.onNodeWithTag("device.hands.status").assertTextContains("Armed in Hands")
+        rule.onNodeWithTag("device.hands.status").assertTextContains("Control is on in Hands")
         rule.onNodeWithTag("device.a11y.actual").assertDoesNotExist()
         rule.onNodeWithTag("device.permission.a11y").assertDoesNotExist()
         rule.onNodeWithTag("device.hands.launch").performScrollTo().performClick()

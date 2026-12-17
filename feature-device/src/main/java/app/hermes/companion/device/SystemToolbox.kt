@@ -185,8 +185,10 @@ object SystemToolbox {
     fun powerState(ctx: Context): Map<String, Any?> {
         val pm = ctx.getSystemService(PowerManager::class.java)
             ?: throw Unavailable("no power service")
+        val screenOn = pm.isInteractive
         return mapOf(
-            "interactive" to pm.isInteractive,
+            "screen_on" to screenOn,
+            "interactive" to screenOn,
             "power_save_mode" to pm.isPowerSaveMode,
             "device_idle" to pm.isDeviceIdleMode,
             "ignoring_battery_optimizations" to

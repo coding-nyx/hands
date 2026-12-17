@@ -38,9 +38,9 @@ class NotificationForwardingRenderTest {
         } }
         rule.onNodeWithTag("device.stream").performScrollTo().performClick()
         assertEquals(0, forwards)
-        rule.onNodeWithText("Gateway: https://lab.example", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Host: https://lab.example", substring = true).assertIsDisplayed()
         rule.onNodeWithText("Profile: assistant", substring = true).assertIsDisplayed()
-        rule.onNodeWithText("This does not arm control.", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("This does not turn on phone control.", substring = true).assertIsDisplayed()
         rule.onNodeWithTag("device.stream.confirm").assertIsDisplayed().assertIsEnabled()
         capture(name)
         rule.onNodeWithText("Cancel").performClick()

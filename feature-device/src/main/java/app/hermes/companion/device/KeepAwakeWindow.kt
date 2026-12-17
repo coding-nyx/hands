@@ -26,7 +26,16 @@ import android.view.WindowManager
 import android.widget.Button
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.ContextCompat
-import app.hermes.companion.design.CompanionColor
+import app.hermes.companion.design.companionTokens
+import app.hermes.companion.data.local.AppearancePreferencesStore
+import app.hermes.companion.model.AppearanceMode
+import app.hermes.companion.model.AppearancePreferences
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
@@ -332,7 +341,32 @@ internal class KeepAwakeWindow private constructor(private val context: Context)
         @Synchronized fun indicatorHeight(context: Context): Int =
             windows[context.applicationContext]?.get()?.view?.let { it.height.takeIf { h -> h > 0 } ?: dp(context, 48) } ?: 0
 
-        internal fun indicator(context: Context, onStop: () -> Unit): View = object : Button(context) {
+        internal fun indicator(context: Context, appearance: AppearancePreferences = AppearancePreferences(), onStop: () -> Unit): View = object : Button(context) {
+            private var appearancePreferences = appearance
+            private var appearanceScope: CoroutineScope? = null
+            private fun palette() = companionTokens(
+                dark = appearancePreferences.mode == AppearanceMode.DARK ||
+                    (appearancePreferences.mode == AppearanceMode.SYSTEM &&
+                        resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES),
+                interfaceStyle = appearancePreferences.interfaceStyle,
+            ).colors
+
+            override fun onAttachedToWindow() {
+                super.onAttachedToWindow()
+                appearanceScope = CoroutineScope(Dispatchers.Main.immediate + Job()).also { scope ->
+                    scope.launch {
+                        AppearancePreferencesStore(context).preferences.collect { preferences ->
+                            appearancePreferences = preferences
+                            applyAppearance()
+                        }
+                    }
+                }
+            }
+            override fun onDetachedFromWindow() {
+                appearanceScope?.cancel()
+                appearanceScope = null
+                super.onDetachedFromWindow()
+            }
             override fun onConfigurationChanged(newConfig: Configuration) {
                 super.onConfigurationChanged(newConfig)
                 applyAppearance()
@@ -341,7 +375,8 @@ internal class KeepAwakeWindow private constructor(private val context: Context)
                 textSize = 13f
                 minimumHeight = dp(context, 48)
                 minHeight = dp(context, 48)
-                setTextColor(CompanionColor.Signal.toArgb())
+                val colors = palette()
+                setTextColor(colors.accent.toArgb())
                 background = object : Drawable() {
                     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
                     override fun isStateful(): Boolean = true
@@ -358,11 +393,11 @@ internal class KeepAwakeWindow private constructor(private val context: Context)
                             lineTo(stroke / 2, h - cut); close()
                         }
                         paint.style = Paint.Style.FILL
-                        paint.color = (if (active) CompanionColor.SignalDim else CompanionColor.VoidElevated).toArgb()
+                        paint.color = (if (active) colors.accentContainer else colors.surface).toArgb()
                         canvas.drawPath(path, paint)
                         paint.style = Paint.Style.STROKE
                         paint.strokeWidth = stroke
-                        paint.color = CompanionColor.Signal.toArgb()
+                        paint.color = colors.accent.toArgb()
                         canvas.drawPath(path, paint)
                     }
                     override fun setAlpha(alpha: Int) { paint.alpha = alpha }
@@ -372,8 +407,8 @@ internal class KeepAwakeWindow private constructor(private val context: Context)
                 maxWidth = (resources.displayMetrics.widthPixels - dp(context, 24)).coerceAtLeast(dp(context, 48))
             }
             init {
-                text = "AWAKE · STOP"
-                contentDescription = "Awake. Stop keeping the screen awake and stop control"
+                text = "Screen on · Stop"
+                contentDescription = "Screen is being kept on. Stop keeping it on and turn off control"
                 textSize = 13f
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                 isAllCaps = false

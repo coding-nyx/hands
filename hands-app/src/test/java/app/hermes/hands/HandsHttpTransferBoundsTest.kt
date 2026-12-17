@@ -26,10 +26,21 @@ class HandsHttpTransferBoundsTest {
             socket.soTimeout = 5_000
             val bytes = body.toByteArray(Charsets.UTF_8)
             socket.getOutputStream().write(("POST /v1/commands HTTP/1.1\r\nHost: localhost:${host.localPort}\r\n" +
-                "Authorization: Bearer $token\r\nContent-Type: application/json\r\nContent-Length: ${declaredLength ?: bytes.size}\r\nConnection: close\r\n\r\n").toByteArray(Charsets.US_ASCII))
-            socket.getOutputStream().write(bytes)
+                "Authorization: Bearer $token\r\nContent-Type: application/json\r\nContent-Length: ${declaredLength ?: bytes.size}\r\nConnection: close\r\n\r\n").toByteArray(Charsets.US_ASCII) + bytes)
+            socket.getOutputStream().flush()
             socket.getInputStream().bufferedReader().readText()
         }
+    /**
+     * A server that rejects a request early closes the socket before the client has finished sending, so on a busy
+     * machine the client can see a connection reset instead of the rejection. Retry only for those rejection cases.
+     */
+    private fun rejected(host: HandsHttpServer, body: String, token: String = "test-token", declaredLength: Int? = null): String {
+        var last: java.net.SocketException? = null
+        repeat(5) {
+            try { return request(host, body, token, declaredLength) } catch (e: java.net.SocketException) { last = e; Thread.sleep(50) }
+        }
+        throw last!!
+    }
     @Test fun aFull192KiBFileChunkReachesTheAuthenticatedDispatcherWithoutTruncation() {
         val bytes = ByteArray(192 * 1024) { (it * 31).toByte() }
         val expected = sha(bytes)
@@ -50,7 +61,7 @@ class HandsHttpTransferBoundsTest {
             assertEquals(expected, JSONObject(reply.substringAfter("\r\n\r\n")).getJSONObject("result").getString("sha256"))
             assertEquals(1, calls.get())
             // Authentication can close before draining an untrusted large body.
-            assertTrue(request(host, "{\"action\":\"device.files\"}", token = "wrong").startsWith("HTTP/1.1 401"))
+            assertTrue(rejected(host, "{\"action\":\"device.files\"}", token = "wrong").startsWith("HTTP/1.1 401"))
             assertEquals(1, calls.get())
         }
     }
@@ -63,7 +74,7 @@ class HandsHttpTransferBoundsTest {
             val boundary = prefix + "a".repeat(393_216 - prefix.length - suffix.length) + suffix
             assertEquals(393_216, boundary.toByteArray().size)
             assertTrue(request(host, boundary).startsWith("HTTP/1.1 200"))
-            assertTrue(request(host, "", declaredLength = 393_217).startsWith("HTTP/1.1 400"))
+            assertTrue(rejected(host, "", declaredLength = 393_217).startsWith("HTTP/1.1 400"))
             assertEquals(1, calls.get())
         }
     }

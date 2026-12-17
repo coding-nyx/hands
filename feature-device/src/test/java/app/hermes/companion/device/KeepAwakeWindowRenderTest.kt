@@ -6,7 +6,7 @@ import android.graphics.Canvas
 import android.view.View
 import android.widget.Button
 import androidx.compose.ui.graphics.toArgb
-import app.hermes.companion.design.CompanionColor
+import app.hermes.companion.design.companionTokens
 import java.io.File
 import kotlin.math.roundToInt
 import org.junit.After
@@ -36,6 +36,21 @@ class KeepAwakeWindowRenderTest {
     @Test @Config(qualifiers = "w600dp-h960dp-notnight-xhdpi")
     fun wideLightIndicator() = renderVariants("light-600", 600)
 
+    @Test @Config(qualifiers = "w320dp-h640dp-night-xhdpi")
+    fun lightPinColorsNativeOverlayOnDarkSystem() = assertPinnedPalette(app.hermes.companion.model.AppearanceMode.LIGHT, false)
+
+    @Test @Config(qualifiers = "w320dp-h640dp-notnight-xhdpi")
+    fun darkPinColorsNativeOverlayOnLightSystem() = assertPinnedPalette(app.hermes.companion.model.AppearanceMode.DARK, true)
+
+    private fun assertPinnedPalette(mode: app.hermes.companion.model.AppearanceMode, dark: Boolean) {
+        val context = RuntimeEnvironment.getApplication()
+        for (style in app.hermes.companion.model.InterfaceStyle.entries) {
+            val view = KeepAwakeWindow.indicator(context,
+                app.hermes.companion.model.AppearancePreferences(mode = mode, interfaceStyle = style)) {} as Button
+            assertEquals(companionTokens(dark, style).colors.accent.toArgb(), view.currentTextColor)
+        }
+    }
+
     private fun renderVariants(name: String, widthDp: Int) {
         for (scale in listOf(1f, 2f)) {
             RuntimeEnvironment.setFontScale(scale)
@@ -64,7 +79,8 @@ class KeepAwakeWindowRenderTest {
 
             val bitmap = Bitmap.createBitmap(width, maxOf(dp(120), view.height + dp(16)), Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bitmap)
-            canvas.drawColor(CompanionColor.Void.toArgb())
+            canvas.drawColor(companionTokens(dark = context.resources.configuration.uiMode and
+                android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES).colors.background.toArgb())
             canvas.save()
             canvas.translate((width - dp(12) - view.width).toFloat(), dp(8).toFloat())
             view.draw(canvas)

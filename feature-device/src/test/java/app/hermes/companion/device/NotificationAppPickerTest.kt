@@ -92,7 +92,7 @@ class NotificationAppPickerTest {
         } }
         rule.onNodeWithTag("device.stream.open").performScrollTo().performClick()
         rule.onNodeWithTag("device.stream").assertIsNotEnabled()
-        rule.onNodeWithTag("device.hands.status").assertTextContains("Connect Hands to enable mobile tools")
+        rule.onNodeWithTag("device.hands.status").assertTextContains("Connect Hands to let Hermes use this phone")
         rule.onNodeWithTag("device.nls.enable").assertDoesNotExist()
         assertEquals(0, starts)
     }

@@ -115,7 +115,7 @@
     },
     {
       "name": "mobile_type",
-      "description": "Enter text in the focused editable field on the armed target display. Never send passwords or private entry values through this tool. Verify delivery with a fresh observation; never repeat a submitted action blindly.",
+      "description": "Enter Unicode or ASCII text (including Indic scripts, emojis, spaces, newlines) into the focused field or an optional ref/snapshot_id, with optional clear and Enter submit. Never send passwords or private entry values through this tool.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -123,11 +123,35 @@
             "type": "string",
             "minLength": 0,
             "maxLength": 16384
+          },
+          "ref": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "snapshot_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "clear": {
+            "type": "boolean",
+            "default": false
+          },
+          "submit": {
+            "type": "boolean",
+            "default": false
           }
         },
-        "required": [
-          "text"
-        ],
+        "required": [],
+        "dependentRequired": {
+          "ref": [
+            "snapshot_id"
+          ],
+          "snapshot_id": [
+            "ref"
+          ]
+        },
         "additionalProperties": false
       },
       "action": "device.type"
@@ -212,7 +236,7 @@
     },
     {
       "name": "mobile_press",
-      "description": "Press a supported navigation or keyboard key on the armed target display. Verify delivery with a fresh observation; never repeat a submitted action blindly.",
+      "description": "Press a supported navigation, hardware, media, D-pad, clipboard, or system status-bar key on the armed target display. Verify delivery with a fresh observation; never repeat a submitted action blindly.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -223,8 +247,36 @@
               "home",
               "recents",
               "enter",
+              "delete",
               "tab",
-              "delete"
+              "escape",
+              "power",
+              "volume_up",
+              "volume_down",
+              "mute",
+              "camera",
+              "search",
+              "menu",
+              "media_play_pause",
+              "media_next",
+              "media_prev",
+              "dpad_up",
+              "dpad_down",
+              "dpad_left",
+              "dpad_right",
+              "dpad_center",
+              "page_up",
+              "page_down",
+              "copy",
+              "paste",
+              "cut",
+              "notifications",
+              "quick_settings",
+              "collapse_statusbar",
+              "split_screen",
+              "lock_screen",
+              "power_dialog",
+              "screenshot_key"
             ]
           }
         },
@@ -404,7 +456,7 @@
     },
     {
       "name": "mobile_arm",
-      "description": "Acquire a unique controller holder while the Hands service is running. The process renews its issued holders during reasoning. duration_seconds defaults to 3600, range 30..7200. Does not grant Android permissions. First check mobile_status for the selected target and backend; omit both fields to use the existing selection. Explicit target/backend values only assert the current selection and cannot change it. For separate-screen work, target must already be agent; if it is primary, ask the operator to select Agent screen in Hands. No separate session approval is needed. With WRITE_SECURE_SETTINGS and no explicit Accessibility OFF, a screen-capable primary Accessibility or Hybrid holder may recover Hands Accessibility when needed. Auto-recovery never runs for direct-only holders, the agent display or the Shizuku backend. A direct-only holder stays direct-only; acquire a new explicit holder under the same client to request screen control.",
+      "description": "Acquire a unique controller holder while the Hands service is running. The process renews its issued holders during reasoning. duration_seconds defaults to 3600, range 30..7200. Does not grant Android permissions. First check mobile_status for the selected target and backend; omit both fields to use the existing selection. Explicit target/backend values only assert the current selection and cannot change it. For separate-screen work, target must already be agent; if it is primary, ask the operator to select Agent screen in Hands. No separate session approval is needed. With WRITE_SECURE_SETTINGS and no explicit Accessibility OFF, a screen-capable primary Accessibility or Automatic (`hybrid`) holder may recover Hands Accessibility when needed. Auto-recovery never runs for direct-only holders, the agent display or the Shizuku backend. A direct-only holder stays direct-only; acquire a new explicit holder under the same client to request screen control.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2283,6 +2335,1511 @@
         "additionalProperties": false
       },
       "action": "device.torch"
+    },
+    {
+      "name": "mobile_recorder_status",
+      "description": "Read the Hands on-device recorder status, transcription queue, storage headroom, and single-pinned-client sharing consent state. Passive and allowed while disarmed when this client is pinned.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "action": "device.recorder.status",
+      "passive": true
+    },
+    {
+      "name": "mobile_transcripts_list",
+      "description": "Read completed on-device transcript deliveries for the single locally pinned recipient client. Returns UUID delivery_ids, cursors, timestamps, speakers, detected languages, optional call metadata, and untrusted transcript text. Acknowledge received items with mobile_transcripts_ack. Passive and allowed while disarmed.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "after_cursor": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          },
+          "since_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "ambient",
+              "scheduled",
+              "call"
+            ]
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "action": "device.recorder.transcripts.list",
+      "passive": true
+    },
+    {
+      "name": "mobile_transcripts_search",
+      "description": "Full-text offline search across locally retained on-device transcripts in Hands within the approved remote window. Passive and allowed while disarmed when transcript sharing is enabled for this client.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          },
+          "since_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "ambient",
+              "scheduled",
+              "call"
+            ]
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "action": "device.recorder.transcripts.search",
+      "passive": true
+    },
+    {
+      "name": "mobile_transcripts_ack",
+      "description": "Acknowledge passive transcript delivery_ids returned by mobile_transcripts_list so Hands can advance delivery tracking and apply after-remote-ACK retention policies. Duplicate ACK calls are safe.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "delivery_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "minItems": 1,
+            "maxItems": 256
+          }
+        },
+        "required": [
+          "delivery_ids"
+        ],
+        "additionalProperties": false
+      },
+      "action": "device.recorder.transcripts.ack",
+      "passive": true
+    },
+    {
+      "name": "mobile_recorder_control",
+      "description": "Control the Hands on-device audio recorder service (start, stop, pause, resume, transcribe_now). Requires ARMED controller lease.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "start",
+              "stop",
+              "pause",
+              "resume",
+              "transcribe_now"
+            ]
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "additionalProperties": false
+      },
+      "action": "device.recorder.control",
+      "passive": false
+    },
+    {
+      "name": "mobile_recorder_call_sync",
+      "description": "Scan the phone's OEM call recording folder, correlate new audio with CallLog metadata, and queue local Sherpa-ONNX transcription + diarization in Hands. Requires ARMED controller lease.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "since_ms": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "action": "device.recorder.call_sync",
+      "passive": false
+    },
+    {
+      "name": "mobile_recorder_audio_pull",
+      "description": "Read a base64 chunk of an on-device recording audio file when explicitly allowed by the phone's single-pinned-client recorder sharing settings. Requires ARMED controller lease.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "recording_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "length": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 196608
+          }
+        },
+        "required": [
+          "recording_id"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "action": "device.recorder.audio.pull",
+      "passive": false
+    },
+    {
+      "name": "mobile_long_press",
+      "description": "Long press a UI control by ref+snapshot_id or screen coordinates.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "snapshot_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "x": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 16383
+          },
+          "y": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 16383
+          },
+          "duration_ms": {
+            "type": "integer",
+            "minimum": 400,
+            "maximum": 5000,
+            "default": 650
+          }
+        },
+        "required": [],
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "required": [
+              "ref",
+              "snapshot_id"
+            ]
+          },
+          {
+            "required": [
+              "x",
+              "y"
+            ]
+          }
+        ]
+      },
+      "action": "device.long_press"
+    },
+    {
+      "name": "mobile_double_tap",
+      "description": "Double-tap a UI control by ref+snapshot_id or screen coordinates.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "snapshot_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "x": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 16383
+          },
+          "y": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 16383
+          }
+        },
+        "required": [],
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "required": [
+              "ref",
+              "snapshot_id"
+            ]
+          },
+          {
+            "required": [
+              "x",
+              "y"
+            ]
+          }
+        ]
+      },
+      "action": "device.double_tap"
+    },
+    {
+      "name": "mobile_pinch",
+      "description": "Two-finger pinch/zoom gesture centered at coordinates, optional ref, or screen midpoint. scale > 1.0 zooms out; < 1.0 pinches in.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scale": {
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 10.0,
+            "default": 1.5
+          },
+          "ref": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "snapshot_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "x": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 16383
+          },
+          "y": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 16383
+          },
+          "duration_ms": {
+            "type": "integer",
+            "minimum": 50,
+            "maximum": 2000,
+            "default": 350
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "action": "device.pinch"
+    },
+    {
+      "name": "mobile_display_move_task",
+      "description": "Move a running app task between the primary phone display (0) and the virtual agent display via Shizuku.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "package": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 255
+          },
+          "task_id": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "target_display_id": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "action": "device.display.move_task"
+    },
+    {
+      "name": "mobile_ui_wait_for",
+      "description": "On-device polling macro that waits until a UI node matching text/resource_id/role/app appears (or disappears when gone=true), avoiding slow LLM polling loops.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "resource_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "role": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "clickable": {
+            "type": "boolean"
+          },
+          "editable": {
+            "type": "boolean"
+          },
+          "app": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "package": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "gone": {
+            "type": "boolean",
+            "default": false
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "minimum": 200,
+            "maximum": 20000,
+            "default": 5000
+          },
+          "poll_ms": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 1000,
+            "default": 250
+          },
+          "fail_on_timeout": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "action": "device.ui.wait_for"
+    },
+    {
+      "name": "mobile_ui_scroll_until",
+      "description": "On-device macro that repeatedly scrolls until a node matching text/resource_id/role appears or end-of-list is detected.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "resource_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "role": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "clickable": {
+            "type": "boolean"
+          },
+          "editable": {
+            "type": "boolean"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "down",
+              "up",
+              "left",
+              "right"
+            ],
+            "default": "down"
+          },
+          "max_scrolls": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20,
+            "default": 8
+          },
+          "settle_ms": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 1500,
+            "default": 350
+          },
+          "container_ref": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "action": "device.ui.scroll_until"
+    },
+    {
+      "name": "mobile_ui_batch",
+      "description": "Execute up to 20 sequential UI/wait/scroll/type steps locally in one roundtrip. Supports find_text/find_resource_id selectors per step.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "steps": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 20,
+            "items": {
+              "type": "object",
+              "properties": {
+                "action": {
+                  "type": "string",
+                  "minLength": 3,
+                  "maxLength": 128
+                },
+                "args": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "action"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "stop_on_error": {
+            "type": "boolean",
+            "default": true
+          }
+        },
+        "required": [
+          "steps"
+        ],
+        "additionalProperties": false
+      },
+      "action": "device.ui.batch"
+    },
+    {
+      "name": "mobile_wifi_status",
+      "description": "Read current Wi-Fi enabled state, SSID, RSSI, link speed, and IP addresses. Passive.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "action": "device.wifi.status",
+      "passive": true
+    },
+    {
+      "name": "mobile_wifi_scan",
+      "description": "Scan nearby Wi-Fi networks with SSID, BSSID, signal strength, frequency, and capabilities.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "action": "device.wifi.scan"
+    },
+    {
+      "name": "mobile_wifi_set",
+      "description": "Enable or disable Wi-Fi (uses Shizuku on Android 10+).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "additionalProperties": false
+      },
+      "action": "device.wifi.set"
+    },
+    {
+      "name": "mobile_bluetooth_status",
+      "description": "Read Bluetooth adapter enabled state and connected audio device count. Passive.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "action": "device.bluetooth.status",
+      "passive": true
+    },
+    {
+      "name": "mobile_bluetooth_devices",
+      "description": "List bonded Bluetooth devices and connection state.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "action": "device.bluetooth.devices"
+    },
+    {
+      "name": "mobile_bluetooth_set",
+      "description": "Enable or disable Bluetooth via Shizuku.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "additionalProperties": false
+      },
+      "action": "device.bluetooth.set"
+    },
+    {
+      "name": "mobile_network_control",
+      "description": "Inspect active transports/VPN/interfaces or toggle mobile_data / airplane_mode via Shizuku.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "operation": {
+            "type": "string",
+            "enum": [
+              "status",
+              "mobile_data",
+              "airplane_mode"
+            ],
+            "default": "status"
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "action": "device.network.control"
+    },
+    {
+      "name": "mobile_location_current",
+      "description": "Request an active one-shot GPS/Fused/Network location fix.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "timeout_ms": {
+            "type": "integer",
+            "minimum": 1000,
+            "maximum": 15000,
+            "default": 8000
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "action": "device.location.current"
+    },
+    {
+      "name": "mobile_sensors_list",
+      "description": "List hardware sensors available on the phone. Passive.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "action": "device.sensors.list",
+      "passive": true
+    },
+    {
+      "name": "mobile_sensors_read",
+      "description": "Read one fresh sample from a hardware sensor (accelerometer, gyroscope, light, proximity, pressure, magnetometer, step_counter, gravity, rotation_vector, or numeric type).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sensor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "default": "accelerometer"
+          },
+          "type": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "minimum": 200,
+            "maximum": 5000,
+            "default": 1500
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "action": "device.sensors.read"
+    },
+    {
+      "name": "mobile_haptics_vibrate",
+      "description": "Trigger tactile vibration via duration, predefined effect (click/double_click/heavy_click/tick), or waveform pattern_ms.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "duration_ms": {
+            "type": "integer",
+            "minimum": 10,
+            "maximum": 5000,
+            "default": 160
+          },
+          "amplitude": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 255
+          },
+          "effect": {
+            "type": "string",
+            "enum": [
+              "click",
+              "double_click",
+              "heavy_click",
+              "tick"
+            ]
+          },
+          "pattern_ms": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 3000
+            },
+            "minItems": 2,
+            "maxItems": 32
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "action": "device.haptics.vibrate"
+    },
+    {
+      "name": "mobile_audio_route",
+      "description": "Inspect audio outputs/mode or route speakerphone and microphone mute.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "speakerphone": {
+            "type": "boolean"
+          },
+          "microphone_mute": {
+            "type": "boolean"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "in_communication",
+              "ringtone"
+            ]
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "action": "device.audio.route"
+    },
+    {
+      "name": "mobile_calls_state",
+      "description": "Read active phone call state (idle/ringing/offhook), speakerphone, and mute state. Passive.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "action": "device.calls.state",
+      "passive": true
+    },
+    {
+      "name": "mobile_calls_control",
+      "description": "Answer/end active calls or toggle speakerphone/mute during a call.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "type": "string",
+            "enum": [
+              "accept",
+              "answer",
+              "end",
+              "hangup",
+              "reject",
+              "speaker",
+              "mute"
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "additionalProperties": false
+      },
+      "action": "device.calls.control"
+    },
+    {
+      "name": "mobile_calendar_create",
+      "description": "Create a calendar event directly via CalendarContract without UI.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "start_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "end_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "calendar_id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "location": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "timezone": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "all_day": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "title",
+          "start_ms"
+        ],
+        "additionalProperties": false
+      },
+      "action": "device.calendar.create"
+    },
+    {
+      "name": "mobile_calendar_update",
+      "description": "Update an existing calendar event by event_id.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event_id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "start_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "end_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "location": {
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "event_id"
+        ],
+        "additionalProperties": false
+      },
+      "action": "device.calendar.update"
+    },
+    {
+      "name": "mobile_calendar_delete",
+      "description": "Delete a calendar event by event_id.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event_id": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "event_id"
+        ],
+        "additionalProperties": false
+      },
+      "action": "device.calendar.delete"
+    },
+    {
+      "name": "mobile_contacts_create",
+      "description": "Create a contact directly in ContactsContract.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "phone": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "email": {
+            "type": "string",
+            "maxLength": 200
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "action": "device.contacts.create"
+    },
+    {
+      "name": "mobile_contacts_update",
+      "description": "Update an existing contact by contact_id.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "phone": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "email": {
+            "type": "string",
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "contact_id"
+        ],
+        "additionalProperties": false
+      },
+      "action": "device.contacts.update"
+    },
+    {
+      "name": "mobile_contacts_delete",
+      "description": "Delete a contact by contact_id.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "contact_id"
+        ],
+        "additionalProperties": false
+      },
+      "action": "device.contacts.delete"
+    },
+    {
+      "name": "mobile_mediastore_recent",
+      "description": "List recent images, videos, audio files, or downloads indexed by Android MediaStore.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "images",
+              "video",
+              "audio",
+              "downloads"
+            ],
+            "default": "images"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 20
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "action": "device.mediastore.recent"
+    },
+    {
+      "name": "mobile_scheduler_set",
+      "description": "Schedule a persistent one-shot background WorkManager task on the phone after delay_ms.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "action": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "args": {
+            "type": "object"
+          },
+          "delay_ms": {
+            "type": "integer",
+            "minimum": 1000,
+            "maximum": 604800000,
+            "default": 60000
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "additionalProperties": false
+      },
+      "action": "device.scheduler.set"
+    },
+    {
+      "name": "mobile_scheduler_list",
+      "description": "List pending scheduled tasks in Hands. Passive.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "action": "device.scheduler.list",
+      "passive": true
+    },
+    {
+      "name": "mobile_scheduler_cancel",
+      "description": "Cancel a scheduled task by id.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "action": "device.scheduler.cancel"
+    },
+    {
+      "name": "mobile_open_uri",
+      "description": "Open a deep link URI or content URI with optional target package and display_id.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "uri": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
+          },
+          "package": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 255
+          },
+          "mime_type": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "display_id": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 0
+          }
+        },
+        "required": [
+          "uri"
+        ],
+        "additionalProperties": false
+      },
+      "action": "device.open_uri"
+    },
+    {
+      "name": "mobile_intent_launch",
+      "description": "Launch an explicit Android activity/broadcast intent with action, component, data URI, and typed extras.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "maxLength": 256
+          },
+          "package": {
+            "type": "string",
+            "maxLength": 255
+          },
+          "class_name": {
+            "type": "string",
+            "maxLength": 255
+          },
+          "data_uri": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "mime_type": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "extras": {
+            "type": "object"
+          },
+          "display_id": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 0
+          },
+          "broadcast": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "action": "device.intent.launch"
+    },
+    {
+      "name": "mobile_packages_inspect",
+      "description": "Inspect installed packages or query detailed metadata, permissions, and signing SHA-256 for one package. Passive.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "package": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "query": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "include_system": {
+            "type": "boolean",
+            "default": false
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500,
+            "default": 120
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "action": "device.packages.inspect",
+      "passive": true
+    },
+    {
+      "name": "mobile_packages_manage",
+      "description": "Manage a non-protected app via Shizuku: grant/revoke permission, force_stop, clear_cache, disable, enable.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "package": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 255
+          },
+          "operation": {
+            "type": "string",
+            "enum": [
+              "grant",
+              "revoke",
+              "force_stop",
+              "clear_cache",
+              "disable",
+              "enable"
+            ]
+          },
+          "permission": {
+            "type": "string",
+            "maxLength": 255
+          }
+        },
+        "required": [
+          "package",
+          "operation"
+        ],
+        "additionalProperties": false
+      },
+      "action": "device.packages.manage"
+    },
+    {
+      "name": "mobile_camera_capture",
+      "description": "Capture a headless Camera2 still JPEG photo using back or front camera.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "facing": {
+            "type": "string",
+            "enum": [
+              "back",
+              "front"
+            ],
+            "default": "back"
+          },
+          "max_width": {
+            "type": "integer",
+            "minimum": 320,
+            "maximum": 1920,
+            "default": 1080
+          },
+          "quality": {
+            "type": "integer",
+            "minimum": 30,
+            "maximum": 95,
+            "default": 82
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "action": "device.camera.capture"
+    },
+    {
+      "name": "mobile_camera_scan_qr",
+      "description": "Decode QR codes or barcodes from Camera2 or current screen capture.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "camera",
+              "screen"
+            ],
+            "default": "camera"
+          },
+          "facing": {
+            "type": "string",
+            "enum": [
+              "back",
+              "front"
+            ],
+            "default": "back"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "action": "device.camera.scan_qr"
+    },
+    {
+      "name": "mobile_ocr_snapshot",
+      "description": "Run on-device ML Kit OCR over a screenshot to extract text lines and display bounding boxes when an app lacks an Accessibility tree.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "action": "device.ocr_snapshot"
+    },
+    {
+      "name": "mobile_events_subscribe",
+      "description": "Subscribe this client to push phone event categories (notification, battery, network, screen, scheduler, arm_state, or *).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "action": "device.events.subscribe"
+    },
+    {
+      "name": "mobile_events_unsubscribe",
+      "description": "Unsubscribe from push phone event categories.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "action": "device.events.unsubscribe"
+    },
+    {
+      "name": "mobile_events_list",
+      "description": "List active event subscriptions, buffered count, and latest sequence number. Passive.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "action": "device.events.list",
+      "passive": true
+    },
+    {
+      "name": "mobile_events_poll",
+      "description": "Poll buffered push phone events since after_seq. Passive.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "after_seq": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 0
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200,
+            "default": 50
+          },
+          "types": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "action": "device.events.poll",
+      "passive": true
+    },
+    {
+      "name": "mobile_webhooks_set",
+      "description": "Register an HTTP POST webhook on the phone for real-time push events to Hermes (:9120/companion/hands/event) or OpenClaw (/hooks/wake, /hooks/agent).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "url": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 2048
+          },
+          "secret": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "target_type": {
+            "type": "string",
+            "enum": [
+              "generic",
+              "hermes",
+              "openclaw"
+            ],
+            "default": "generic"
+          },
+          "hook_name": {
+            "type": "string",
+            "maxLength": 128,
+            "default": "Hands Phone Event"
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "additionalProperties": false
+      },
+      "action": "device.webhooks.set"
+    },
+    {
+      "name": "mobile_webhooks_list",
+      "description": "List configured push event webhooks (redacting secrets). Passive.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "action": "device.webhooks.list",
+      "passive": true
+    },
+    {
+      "name": "mobile_webhooks_delete",
+      "description": "Delete a configured push event webhook by id.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "action": "device.webhooks.delete"
+    },
+    {
+      "name": "mobile_webhooks_test",
+      "description": "Send a synthetic test event to one or all registered webhooks immediately.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "message": {
+            "type": "string",
+            "maxLength": 512
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "action": "device.webhooks.test"
     }
   ]
 }

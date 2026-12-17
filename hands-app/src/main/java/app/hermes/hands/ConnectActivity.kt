@@ -14,7 +14,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import app.hermes.companion.design.ActionButton
 import app.hermes.companion.design.ActionKind
+import app.hermes.companion.design.CompanionColor
+import app.hermes.companion.design.CompanionSpace
+import app.hermes.companion.design.CompanionType
+import app.hermes.companion.design.PageToolbar
 import app.hermes.hands.ui.*
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -31,6 +36,7 @@ class ConnectActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val caller = callingPackage ?: run { setResult(Activity.RESULT_CANCELED); finish(); return }
         val label = runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(caller, 0)).toString() }.getOrDefault(caller)
+        val trust = CallerTrust.evaluate(caller, label, CallerTrust.sameSigner(packageManager, packageName, caller))
         approvalId = savedInstanceState?.getString("local_approval_id")
         val incomingProtection = intent.getStringArrayListExtra("hands_protected_packages").orEmpty().toSet()
         setContent { HandsTheme {
@@ -59,23 +65,25 @@ class ConnectActivity : ComponentActivity() {
                     finish()
                 }
             }
-            Column(Modifier.fillMaxSize().background(HandsTheme.colors.background).safeDrawingPadding()) {
-                PageToolbar("Connect to Hands", "LOCAL APPROVAL")
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                    GlassCard(padded = true, modifier = Modifier.fillMaxWidth()) {
-                        if (preparing) Text("Stopping control before local approval…", style = HandsType.Body)
+            Column(Modifier.fillMaxSize().background(CompanionColor.Void).safeDrawingPadding()) {
+                PageToolbar("Connect to Hands", "")
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = CompanionSpace.Page, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (preparing) Text("Stopping control before you decide…", style = CompanionType.Body)
                         else {
-                            Text("Allow $label to connect?", style = HandsType.Title)
-                            Text("$caller will receive its own revocable client token. It can request control while the Hands service is running. You can stop the service or revoke its access at any time.", style = HandsType.Body)
-                            if (incomingProtection.isNotEmpty()) Text("Add this client's ${incomingProtection.size} protected apps to Hands. Existing protection rules stay in place.", style = HandsType.Body)
+                            Text("Allow $label to connect?", style = CompanionType.TitleSmall)
+                            Text("It gets its own key that you can remove at any time, and can ask for control only while Hands is running.", style = CompanionType.Body)
+                            Text(caller, style = CompanionType.Meta)
+                            CallerTrustLine(trust)
+                            if (incomingProtection.isNotEmpty()) Text("It also adds ${incomingProtection.size} protected ${if (incomingProtection.size == 1) "app" else "apps"}. Your existing protected apps stay.", style = CompanionType.Body)
                         }
                     }
-                    failure?.let { Text(it, style = HandsType.Body.copy(color = HandsTheme.colors.danger)) }
-                    if (!preparing) ActionButton("Allow connection", {
+                    failure?.let { Text(it, style = CompanionType.Body.copy(color = CompanionColor.Danger)) }
+                    if (!preparing) ActionButton("Allow", {
                         var issuedClientId: String? = null
                         runCatching {
                             val id = checkNotNull(approvalId) { "approval_cancelled" }
-                            val (client, token) = runtime.issueLocalClient(label, id, incomingProtection)
+                            val (client, token) = runtime.issueLocalClient(label, id, incomingProtection, callerPackage = caller)
                             issuedClientId = client.id
                             ContextCompat.startForegroundService(this@ConnectActivity, Intent(this@ConnectActivity, HandsHostService::class.java))
                             setResult(Activity.RESULT_OK, Intent().putExtra("hands_token", token).putExtra("hands_endpoint", "http://127.0.0.1:8765"))
@@ -86,7 +94,7 @@ class ConnectActivity : ComponentActivity() {
                             failure = it.message ?: "Could not create this connection."
                         }
                     }, kind = ActionKind.PRIMARY, enabled = approvalId != null && currentApproval == approvalId)
-                    ActionButton("Cancel", { setResult(Activity.RESULT_CANCELED); finish() })
+                    ActionButton("Cancel", { setResult(Activity.RESULT_CANCELED); finish() }, kind = ActionKind.TERTIARY)
                 }
             }
         } }
@@ -100,5 +108,17 @@ class ConnectActivity : ComponentActivity() {
     override fun onDestroy() {
         if (!isChangingConfigurations) approvalId?.let(runtime::endLocalAuthorization)
         super.onDestroy()
+    }
+}
+
+/** One line under the app's package on the approval screen. Plain words; only the real, same-signed Companion is ever "Verified". */
+@Composable
+internal fun CallerTrustLine(trust: CallerTrust.Verdict) {
+    when (trust) {
+        CallerTrust.Verdict.VERIFIED_COMPANION -> Text("Verified: this is the Hermes Companion app.", style = CompanionType.Body)
+        CallerTrust.Verdict.UNVERIFIED_LOOKALIKE -> Text(
+            "Not verified. This app uses the Hermes name but could not be confirmed as the Hermes Companion app. Allow it only if you trust it.",
+            style = CompanionType.Body.copy(color = CompanionColor.Danger))
+        CallerTrust.Verdict.OTHER -> Unit
     }
 }

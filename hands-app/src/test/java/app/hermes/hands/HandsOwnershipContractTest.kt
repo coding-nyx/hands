@@ -35,7 +35,7 @@ class HandsOwnershipContractTest {
     }
 
     @Test fun mergedHandsOwnsMobilePermissionsWhileCompanionOwnsNoMobileProvidersOrServices() {
-        val hands = merged("hands-app") ?: return
+        val hands = checkNotNull(merged("hands-app")) { "Run :hands-app:processDebugManifest before the ownership contract" }
         val companion = merged("app")
         val mobile = setOf("android.permission.READ_SMS", "android.permission.SEND_SMS", "android.permission.READ_CALL_LOG",
             "android.permission.READ_CONTACTS", "android.permission.CALL_PHONE", "android.permission.READ_CALENDAR",
@@ -57,7 +57,9 @@ class HandsOwnershipContractTest {
                 }
             })
         if (companion != null) {
+            if (companion != null) {
             assertEquals("Companion must forward mobile data access to Hands", emptySet<String>(), names(companion, "uses-permission") intersect mobile)
+        }
         }
         val accessibility = "app.hermes.companion.device.CompanionAccessibilityService"
         val notificationListener = "app.hermes.companion.device.CompanionNotificationListener"
@@ -70,7 +72,7 @@ class HandsOwnershipContractTest {
         }
         assertEquals("android.permission.BIND_ACCESSIBILITY_SERVICE", named(hands, "service", accessibility).getAttributeNS(ANDROID, "permission"))
         assertEquals("android.permission.BIND_NOTIFICATION_LISTENER_SERVICE", named(hands, "service", notificationListener).getAttributeNS(ANDROID, "permission"))
-        listOf("app.hermes.hands.SecureEntryActivity", "app.hermes.hands.NotificationSettingsActivity").forEach {
+        listOf("app.hermes.hands.SecureEntryActivity", "app.hermes.hands.NotificationSettingsActivity", "app.hermes.hands.RecorderSettingsActivity").forEach {
             assertEquals("false", named(hands, "activity", it).getAttributeNS(ANDROID, "exported"))
         }
         assertEquals("false", (hands.getElementsByTagName("application").item(0) as Element).getAttributeNS(ANDROID, "allowBackup"))
@@ -78,8 +80,7 @@ class HandsOwnershipContractTest {
     private fun merged(module: String): org.w3c.dom.Document? {
         val file = File(root, "$module/build/intermediates/merged_manifests/debug/processDebugManifest/AndroidManifest.xml")
         if (!file.isFile) return null
-        return DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
-            .newDocumentBuilder().parse(file)
+        return DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }.newDocumentBuilder().parse(file)
     }
     private fun names(doc: org.w3c.dom.Document, tag: String): Set<String> =
         (0 until doc.getElementsByTagName(tag).length).map { (doc.getElementsByTagName(tag).item(it) as Element).getAttributeNS(ANDROID, "name") }.toSet()

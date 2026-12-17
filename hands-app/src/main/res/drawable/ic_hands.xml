@@ -1,4 +1,10 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">
-    <path android:fillColor="#07080A" android:pathData="M0,0h48v48h-48z" />
-    <path android:strokeColor="#00E5C3" android:strokeWidth="2" android:fillColor="#00000000" android:pathData="M9,15L34,15L39,20L39,34L14,34L9,29Z M24,8L24,15 M17,23L17,27 M31,23L31,27 M18,39L30,39" />
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Notification glyph: the bold launcher hand (Material Symbols Rounded touch_app, FILL 1, hand path only), white so the system
+     can tint it. It fills a 20 dp live area centred in 24 dp (x 2-22, y 2-22), keeping the 2 dp margin of other status icons.
+     The tap ripple is left out on purpose: at 24 px it merges with the fingertip (tried as a ring and as a clean arc). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <group android:scaleX="0.02928" android:scaleY="0.02928" android:translateX="-1.426" android:translateY="24.255">
+        <path android:fillColor="#FFFFFF" android:pathData="M419-80q-28 0-52.5-12T325-126L124-381q-8-9-7-21.5t9-20.5q20-21 48-25t52 11l74 45v-328q0-17 11.5-28.5T340-760q17 0 29 11.5t12 28.5v200h299q50 0 85 35t35 85v160q0 66-47 113T640-80H419Z" />
+    </group>
 </vector>

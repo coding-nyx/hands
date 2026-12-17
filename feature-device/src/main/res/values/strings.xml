@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="a11y_description">Hermes Companion device node. Off until you ARM.</string>
+    <string name="a11y_description">Hermes Deck device node. Off until you allow control.</string>
 </resources>

@@ -1,0 +1,13 @@
+Speech model: NVIDIA Parakeet TDT 0.6B v2
+
+Copyright (c) NVIDIA Corporation.
+Licensed under the Creative Commons Attribution 4.0 International licence (CC BY 4.0):
+https://creativecommons.org/licenses/by/4.0/
+Model card: https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2
+
+Changes: Companion uses the int8-quantised ONNX export published by the sherpa-onnx project,
+https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8
+It is downloaded to this phone only when you ask for it, and it runs on this phone.
+
+The licensed material is provided "as is", without warranties of any kind, express or implied.
+The licence above sets out the full terms.

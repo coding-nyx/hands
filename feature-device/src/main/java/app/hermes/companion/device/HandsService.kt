@@ -1,5 +1,6 @@
 package app.hermes.companion.device
 
+import app.hermes.companion.design.R as DesignR
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -68,16 +69,16 @@ class HandsService : Service() {
         }
         val who = hosts.filter { it.isNotBlank() }.joinToString(", ")
         return NotificationCompat.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_lock_lock)
-            .setContentTitle(if (!armed) "HERMES KEEP AWAKE" else if (who.isBlank()) "HERMES HAS HANDS" else "HERMES HAS HANDS · $who")
-            .setContentText(if (!armed) "Screen held awake · tap to stop" else if (who.isBlank()) "Screen held awake · tap to disarm" else "$who can move this phone · tap to disarm")
+            .setSmallIcon(DesignR.drawable.ic_stat_companion)
+            .setContentTitle(if (!armed) "Keeping the screen on" else if (who.isBlank()) "Hermes can control this phone" else "$who can control this phone")
+            .setContentText(if (!armed) "Tap to stop" else "Tap to turn off control")
             .setOngoing(true)
             .setCategory(Notification.CATEGORY_SERVICE)
             .setContentIntent(disarm)
-            .addAction(0, if (armed) "DISARM" else "STOP", disarm)
+            .addAction(0, if (armed) "Turn off control" else "Stop", disarm)
             .apply {
                 if (openApp != null) {
-                    addAction(0, "OPEN", openApp)
+                    addAction(0, "Open", openApp)
                 }
             }
             .build()

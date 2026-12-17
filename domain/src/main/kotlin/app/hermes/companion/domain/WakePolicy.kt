@@ -20,6 +20,7 @@ data class PairDeepLink(val origin: String, val code: String, val profile: Strin
 /** ntfy/gotify pings. Payload is type + session_id + profile only — never transcript. */
 object WakePolicy {
     const val SCHEME = "hermes-companion"
+    const val DECK_SCHEME = "hermes-deck"
     val TYPES = setOf("approval.request", "clarify", "run.completed", "error")
     val ROOM_TYPES = setOf("room.quiet", "room.paused", "room.approval", "room.mention")
 
@@ -100,7 +101,7 @@ object WakePolicy {
 
     fun parseDeepLink(uri: String): DeepLink? {
         val trimmed = uri.trim()
-        if (!trimmed.startsWith("$SCHEME://open")) return null
+        if (!trimmed.startsWith("$SCHEME://open") && !trimmed.startsWith("$DECK_SCHEME://open")) return null
         val query = trimmed.substringAfter('?', "")
         val parts = query.split('&').mapNotNull { part ->
             val i = part.indexOf('=')
@@ -116,7 +117,7 @@ object WakePolicy {
 
     fun parsePairDeepLink(uri: String): PairDeepLink? {
         val trimmed = uri.trim()
-        if (!trimmed.startsWith("$SCHEME://pair")) return null
+        if (!trimmed.startsWith("$SCHEME://pair") && !trimmed.startsWith("$DECK_SCHEME://pair")) return null
         val query = trimmed.substringAfter('?', "")
         val parts = query.split('&').mapNotNull { part ->
             val i = part.indexOf('=')

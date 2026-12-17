@@ -3,11 +3,15 @@ package app.hermes.hands
 import android.app.*
 import android.content.Context
 import android.content.Intent
-import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.SurfaceTexture
 import android.graphics.Typeface
 import android.media.ImageReader
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.wifi.WifiManager
 import android.os.*
 import android.view.*
 import android.widget.*
@@ -42,6 +46,8 @@ class HandsHostService : Service(), AgentScreenHost {
         var collapsed = false
     }
     private var wake: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private val tick = object : Runnable {
         override fun run() {
             runtime.refresh()
@@ -50,10 +56,21 @@ class HandsHostService : Service(), AgentScreenHost {
             val accessibilityReady = app.hermes.companion.device.CompanionAccessibilityService.bound &&
                 !app.hermes.companion.device.CompanionAccessibilityService.explicitlyOff(this@HandsHostService) &&
                 app.hermes.companion.device.CompanionAccessibilityService.listed(this@HandsHostService) == true
+            if (state.serving && !accessibilityReady &&
+                !app.hermes.companion.device.CompanionAccessibilityService.explicitlyOff(this@HandsHostService) &&
+                app.hermes.companion.device.CompanionAccessibilityService.canWriteSecureSettings(this@HandsHostService)
+            ) {
+                runCatching {
+                    app.hermes.companion.device.AccessibilitySettingsToggle.forContext(this@HandsHostService).setEnabled(true)
+                }
+            }
             val needsShizuku = state.target == "agent" || state.backend == "shizuku" ||
                 (state.backend == "hybrid" && !accessibilityReady)
             val engine = runtime.shizuku.status.value
-            if (state.consent && (runtime.screenControlExpected() || state.displayId > 0) && needsShizuku && (!engine.bound || !engine.permissionGranted || !engine.running)) runtime.stopSession()
+            if (state.serving && engine.running && engine.permissionGranted && !engine.bound) {
+                runCatching { runtime.shizuku.connect(waitMs = 0) }
+            }
+            if (state.consent && (runtime.screenControlExpected() || state.displayId > 0) && needsShizuku && (!engine.bound && !engine.running || !engine.permissionGranted)) runtime.stopSession()
             if (state.consent && (((runtime.screenControlExpected() && state.backend == "accessibility") && !accessibilityReady) ||
                     !getSystemService(NotificationManager::class.java).areNotificationsEnabled() ||
                     (state.target == "primary" && !android.provider.Settings.canDrawOverlays(this@HandsHostService)))) runtime.stopSession()
@@ -67,6 +84,19 @@ class HandsHostService : Service(), AgentScreenHost {
                 runCatching { wake?.release() }
                 wake = null
             }
+            val keepWifi = serving && runtime.remoteAccess.value.enabled
+            if (keepWifi && wifiLock?.isHeld != true) {
+                wifiLock = runCatching {
+                    val mode = if (Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                    else @Suppress("DEPRECATION") WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                    applicationContext.getSystemService(WifiManager::class.java)
+                        ?.createWifiLock(mode, "$packageName:hands-wifi")
+                        ?.apply { setReferenceCounted(false); acquire() }
+                }.getOrNull()
+            } else if (!keepWifi && wifiLock?.isHeld == true) {
+                runCatching { wifiLock?.release() }
+                wifiLock = null
+            }
             getSystemService(NotificationManager::class.java).notify(ID, notification())
             main.postDelayed(this, 1000)
         }
@@ -78,28 +108,61 @@ class HandsHostService : Service(), AgentScreenHost {
         startForeground(ID, notification())
         runtime.screenHost = this
         try { runtime.startServer() }
-        catch (_: Exception) { runtime.message("Could not open the local API. Another controller may already be using port 8765."); stopSelf(); return }
+        catch (_: Exception) { runtime.message("Couldn't start Hands. Another app may be using its local port (8765)."); stopSelf(); return }
+        HandsAlwaysOn.clearResumeNotification(this)
+        registerNetworkMonitor()
         main.post(tick)
     }
     override fun onBind(intent: Intent?): IBinder? = null
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            STOP -> { runtime.stopServer(); stopSelf() }
+            STOP -> {
+                HandsAlwaysOn.setManuallyStopped(this, true)
+                runtime.stopServer()
+                stopSelf()
+                return START_NOT_STICKY
+            }
             DISARM -> runtime.disarm()
             "hands.STOP_NOTIFICATIONS" -> runtime.notifications.close()
+            else -> HandsAlwaysOn.setManuallyStopped(this, false)
         }
-        return START_NOT_STICKY
+        return if (runtime.state.value.alwaysOn) START_STICKY else START_NOT_STICKY
+    }
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        if (!destroying && runtime.state.value.alwaysOn && !HandsAlwaysOn.isManuallyStopped(this)) {
+            HandsAlwaysOn.ensureRunning(applicationContext)
+        }
     }
     override fun onDestroy() {
         destroying = true
         main.removeCallbacks(tick)
+        networkCallback?.let { cb ->
+            runCatching { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb) }
+        }
+        networkCallback = null
         runtime.stopServer()
         closeScreen()
         runtime.screenHost = null
         runCatching { if (wake?.isHeld == true) wake?.release() }
         wake = null
+        runCatching { if (wifiLock?.isHeld == true) wifiLock?.release() }
+        wifiLock = null
         displayWorker.shutdown()
         super.onDestroy()
+    }
+
+    private fun registerNetworkMonitor() {
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) { main.post { runtime.refreshNetworkEndpoints() } }
+            override fun onLost(network: Network) { main.post { runtime.refreshNetworkEndpoints() } }
+            override fun onCapabilitiesChanged(network: Network, nc: NetworkCapabilities) { main.post { runtime.refreshNetworkEndpoints() } }
+            override fun onLinkPropertiesChanged(network: Network, lp: LinkProperties) { main.post { runtime.refreshNetworkEndpoints() } }
+        }
+        if (runCatching { cm.registerDefaultNetworkCallback(cb) }.isSuccess) {
+            networkCallback = cb
+        }
     }
     private fun notification(): Notification {
         val stop = PendingIntent.getService(this, 1, Intent(this, HandsHostService::class.java).setAction(DISARM), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -107,12 +170,12 @@ class HandsHostService : Service(), AgentScreenHost {
         val stopSharing = PendingIntent.getService(this, 3, Intent(this, HandsHostService::class.java).setAction("hands.STOP_NOTIFICATIONS"), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val st = runtime.state.value
         return NotificationCompat.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_hands)
-            .setContentTitle(if (st.consent) "HANDS · ${if (st.target == "agent") "AGENT SCREEN" else "PHONE SCREEN"}" else "Hands · control off")
-            .setContentText(if (st.armed) st.client else if (st.consent) "Waiting for a controller · tap Stop to revoke"
+            .setContentTitle(if (st.armed) "Hands · agent in control" else if (st.consent) "Hands · ready" else "Hands · on")
+            .setContentText(if (st.armed) "${st.client} · ${if (st.target == "agent") "separate screen" else "your screen"}" else if (st.consent) "Waiting for an agent · tap Stop control to end"
                 else if (runtime.notifications.state.value.enabled) "Notification sharing on · tap Stop sharing to pause"
-                else if (runtime.remoteAccess.value.enabled) "Local and network API running · ready for a controller" else "Local API running · ready for a controller")
-            .setOngoing(true).setContentIntent(open).addAction(0, "STOP CONTROL", stop)
-            .also { if (runtime.notifications.state.value.enabled) it.addAction(0, "STOP SHARING", stopSharing) }.build()
+                else if (runtime.remoteAccess.value.enabled) "Ready for an agent · remote access on" else "Ready for an agent on this phone")
+            .setOngoing(true).setContentIntent(open).addAction(0, "Stop control", stop)
+            .also { if (runtime.notifications.state.value.enabled) it.addAction(0, "Stop sharing", stopSharing) }.build()
     }
 
     override fun start(width: Int, height: Int, density: Int): Int {
@@ -164,7 +227,6 @@ class HandsHostService : Service(), AgentScreenHost {
                         runtime.screenOpened(id)
                     }
                 } catch (error: Throwable) {
-                    android.util.Log.e("HandsHostService", "Headless start error", error)
                     screen.failure = error
                     closeSession(screen)
                 } finally {
@@ -193,7 +255,7 @@ class HandsHostService : Service(), AgentScreenHost {
                 .coerceAtMost((metrics.widthPixels - (16 * scale).toInt()).coerceAtLeast(1))
             val root = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setBackgroundColor(Color.rgb(7, 8, 10))
+                setBackgroundColor(getColor(R.color.studio_background))
                 setPadding(2, 2, 2, 2)
                 contentDescription = "Independent agent screen"
             }
@@ -207,8 +269,8 @@ class HandsHostService : Service(), AgentScreenHost {
                 y = (100 * scale).toInt().coerceAtMost((metrics.heightPixels - previewHeight - controlsHeight).coerceAtLeast(0))
             }
             val title = TextView(this).apply {
-                text = "AGENT SCREEN · DRAG"
-                setTextColor(Color.rgb(0, 229, 195)); textSize = 11f; typeface = Typeface.MONOSPACE
+                text = "Agent screen · drag"
+                setTextColor(getColor(R.color.studio_text)); textSize = 12f; typeface = Typeface.DEFAULT_BOLD
                 gravity = Gravity.CENTER; minHeight = (48 * scale).toInt()
             }
             var initialY = 0; var downY = 0f; var initialX = 0; var downX = 0f
@@ -228,7 +290,7 @@ class HandsHostService : Service(), AgentScreenHost {
             val buttons = LinearLayout(this)
             fun button(label: String, onClick: (Button) -> Unit) = Button(this).apply {
                 text = label; textSize = 11f; isAllCaps = false
-                setTextColor(Color.rgb(0, 229, 195)); setBackgroundColor(Color.rgb(20, 24, 30))
+                setTextColor(getColor(R.color.studio_text)); setBackgroundColor(getColor(R.color.studio_surface_muted))
                 minWidth = (48 * scale).toInt(); minimumHeight = (48 * scale).toInt()
                 setPadding(2, 0, 2, 0); setOnClickListener { onClick(this) }
             }
@@ -238,7 +300,7 @@ class HandsHostService : Service(), AgentScreenHost {
                 layout.width = if (screen.collapsed) minOf((112 * scale).toInt(), shellWidth) else shellWidth
                 layout.height = if (screen.collapsed) controlsHeight else WindowManager.LayoutParams.WRAP_CONTENT
                 texture.alpha = if (screen.collapsed) 0f else 1f
-                title.text = if (screen.collapsed) "AGENT" else "AGENT SCREEN · DRAG"
+                title.text = if (screen.collapsed) "Agent" else "Agent screen · drag"
                 toggle.text = if (screen.collapsed) "Show" else "Hide"
                 runCatching { manager.updateViewLayout(root, layout) }
             }, LinearLayout.LayoutParams(0, (48 * scale).toInt(), 1f))
@@ -268,7 +330,6 @@ class HandsHostService : Service(), AgentScreenHost {
                                     }
                                 }
                             } catch (error: Throwable) {
-                                android.util.Log.e("HandsHostService", "Overlay start error", error)
                                 screen.failure = error
                                 closeSession(screen)
                             } finally { screen.ready.countDown() }

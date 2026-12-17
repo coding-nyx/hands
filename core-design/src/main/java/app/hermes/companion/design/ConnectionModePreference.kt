@@ -14,35 +14,37 @@ import androidx.compose.ui.unit.dp
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ConnectionModePreference(mode: String, configurable: Boolean, paired: Boolean, busy: Boolean,
-    error: String?, onApply: (String) -> Unit, modifier: Modifier = Modifier) {
+    error: String?, onApply: (String) -> Unit, modifier: Modifier = Modifier,
+    /** True only while the relay health check is in flight; an unknown mode alone shows no spinner. */
+    checking: Boolean = false) {
     var open by rememberSaveable { mutableStateOf(false) }
     var selected by rememberSaveable(mode) { mutableStateOf(mode) }
-    val label = when (mode) { "proxy" -> "Native Hermes"; "standalone" -> "Standalone"; else -> "Checking host…" }
+    val label = when (mode) { "proxy" -> "Full Hermes"; "standalone" -> "Basic chat"; else -> if (checking) "Checking" else null }
     GroupSurface(modifier) {
-        PreferenceRow("Connection mode", when (mode) {
-            "proxy" -> "Uses the native Hermes backend"
-            "standalone" -> "Basic chat backend · native Bots unavailable"
-            else -> "Connect to a host to check its backend"
-        }, value = label, onClick = { open = true }, modifier = Modifier.testTag("connection.mode.open"))
+        PreferenceRow("Connection type", when (mode) {
+            "proxy" -> "Everything Hermes offers, including Bots and group chats"
+            "standalone" -> "Simple chats and phone tools. Bots and group chats are off."
+            else -> "Connect to a host to see which features it offers"
+        }, value = label, valueBusy = checking && mode !in setOf("proxy", "standalone"), onClick = { open = true },
+            modifier = Modifier.testTag("connection.mode.open"))
     }
-    if (open) ModalBottomSheet(onDismissRequest = { if (!busy) open = false },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = CompanionColor.Void, contentColor = CompanionColor.Text) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp).testTag("connection.mode.sheet"),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            SheetHeading("Connection mode", { if (!busy) open = false })
-            Text("Changes this gateway for every connected device. Phone permissions and Hands are separate.", style = CompanionType.Caption)
+    if (open) CompanionSheet(onDismissRequest = { if (!busy) open = false },
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = CompanionSpace.Page).padding(bottom = CompanionSpace.Xl).testTag("connection.mode.sheet"),
+            verticalArrangement = Arrangement.spacedBy(CompanionSpace.Md)) {
+            SheetHeading("Connection type", { if (!busy) open = false })
+            Text("This changes your Hermes for every phone and device connected to it. Phone permissions and Hands are not affected.", style = CompanionType.Caption)
             GroupSurface {
-                PreferenceRow("Native Hermes", "Bots, group chats and native conversations", selected = selected == "proxy",
+                PreferenceRow("Full Hermes", "Recommended. Bots, group chats and everything else Hermes offers.", selected = selected == "proxy",
                     enabled = !busy, onClick = { selected = "proxy" }, modifier = Modifier.testTag("connection.mode.proxy"))
-                PreferenceRow("Standalone", "Basic conversations and phone tools", selected = selected == "standalone",
+                PreferenceRow("Basic chat", "Simple one-to-one chats and phone tools only.", selected = selected == "standalone",
                     enabled = !busy, onClick = { selected = "standalone" }, modifier = Modifier.testTag("connection.mode.standalone"))
             }
-            if (!paired) Text("Pair this phone to apply your selection. Pairing alone does not change the connection mode.", style = CompanionType.Caption)
-            if (!configurable) Text("This host needs the current Companion plugin to change its mode from the app.", style = CompanionType.Caption)
-            if (selected == "proxy") Text("The host verifies its native backend before switching. If verification fails, the current mode is kept.", style = CompanionType.Caption)
+            if (!paired) Text("Pair this phone first to apply a change. Pairing by itself does not change anything here.", style = CompanionType.Caption)
+            if (!configurable) Text("To change this from the app, update the Companion add-on on your Hermes.", style = CompanionType.Caption)
+            if (selected == "proxy") Text("Hermes checks that everything works before switching. If the check fails, nothing changes.", style = CompanionType.Caption)
             error?.let { Text(it, color = CompanionColor.Warn, style = CompanionType.Body, modifier = Modifier.testTag("connection.mode.error")) }
-            ActionButton("Apply connection mode", { onApply(selected) }, kind = ActionKind.PRIMARY,
+            ActionButton("Apply", { onApply(selected) }, kind = ActionKind.PRIMARY,
                 enabled = paired && configurable && selected in setOf("proxy", "standalone") && selected != mode,
                 busy = busy, busyLabel = "Checking connection…", modifier = Modifier.testTag("connection.mode.apply"))
         }

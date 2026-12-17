@@ -77,7 +77,7 @@ class HandsDeviceTools(
                         val pkg = args.string("package") ?: throw Failure("missing_args", "package required")
                         if (DeviceLanePolicy.normalizePackage(pkg)?.endsWith(".*") != false)
                             throw Failure("missing_args", "a valid package is required")
-                        if (DeviceLanePolicy.isProtected(pkg, protectedPackages() + context.packageName))
+                        if (DeviceLanePolicy.isProtected(pkg, protectedPackages() + context.packageName) || LaunchGuard.isGuardedPackage(pkg))
                             throw Failure("protected_package", "The target app is protected")
                     }
                     val typed = IntentToolbox.Args { key -> when (val value = args.opt(key)) {

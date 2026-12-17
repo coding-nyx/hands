@@ -22,6 +22,7 @@ android {
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
     testOptions { unitTests.isIncludeAndroidResources = true }
+    sourceSets.getByName("test").java.srcDir("../testsupport/insets")
     buildTypes {
         release {
             isMinifyEnabled = true
@@ -40,8 +41,14 @@ dependencies {
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.androidx.security.crypto)
+    implementation(libs.okhttp)
+    implementation(libs.androidx.biometric)
+    implementation(libs.androidx.fragment.ktx)
+    implementation("com.google.mlkit:text-recognition:16.0.1")
+    implementation("com.google.mlkit:barcode-scanning:17.3.0")
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.material3)
@@ -56,7 +63,8 @@ dependencies {
     androidTestImplementation(libs.compose.ui.test.junit4)
 }
 
-// The ownership regression checks the installed manifest, including library removals.
+// The ownership regression checks the two installed manifests, including library removals.
+// Make it reproducible from a clean checkout when only Hands tests are requested.
 tasks.withType<Test>().configureEach {
     dependsOn(":hands-app:processDebugManifest")
 }

@@ -31,9 +31,9 @@ class SecureSettingsAccessRenderTest {
                 onStart = {}, onStopService = {}, onAllow = {}, onDisarm = {}, onBackend = {}, onTarget = {},
                 onShizuku = {}, onOpenShizuku = {}, onAccessibility = {}, onAccessibilityToggle = onToggle, onOverlay = {}, onStartScreen = {},
                 onCreateToken = {}, onRevoke = {}, onProtect = {}, initialTab = 2,
-                permissions = listOfNotNull(accessibility?.let { HandsPermission("accessibility", "Accessibility", "Phone screen engine", it, true) },
-                    HandsPermission("secure_settings", "Secure settings access",
-                    "Allows an armed agent to manage supported settings after you grant access using ADB.", granted, true)),
+                permissions = listOfNotNull(accessibility?.let { HandsPermission("accessibility", "Accessibility", "Lets agents use your screen. Optional with Shizuku.", it, true) },
+                    HandsPermission("secure_settings", "Secure settings",
+                    "Change supported settings while in control", granted, true)),
                 onPermission = { fail("Android app settings cannot grant this permission") },
                 onCopySecureGrant = copied, onRefreshPermissions = refreshed)
         } }

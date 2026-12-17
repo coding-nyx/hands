@@ -410,7 +410,7 @@ class ValidationTests(unittest.TestCase):
                  ("mobile_swipe", {"x1": 1, "y1": 2, "x2": 3, "y2": 4, "duration_ms": 0}),
                  ("mobile_arm", {"duration_seconds": 7201}), ("mobile_arm", {"target": "any"}),
                  ("mobile_open_app", {"package": "com.example; rm -rf /"}),
-                 ("mobile_agent_screen_start", {"width": 99999}), ("mobile_press", {"key": "power"}),
+                 ("mobile_agent_screen_start", {"width": 99999}), ("mobile_press", {"key": "invalid_hardware_key"}),
                  ("mobile_snapshot", []), ("mobile_type", {"text": 123})]
         for name, arguments in cases:
             with self.subTest(name=name, arguments=arguments), self.assertRaises(hands.BridgeError):
@@ -491,7 +491,7 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(response["error"]["code"], -32002)
         self.initialize()
         tools = self.server.handle({"jsonrpc": "2.0", "id": "list", "method": "tools/list"})
-        self.assertEqual(len(tools["result"]["tools"]), 94)
+        self.assertEqual(len(tools["result"]["tools"]), 147)
 
     def test_protocol_errors_and_tool_execution_errors_are_distinct(self):
         self.initialize()

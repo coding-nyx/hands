@@ -27,12 +27,12 @@ class OriginPolicyTest {
     @Test
     fun hintForLoopbackAndCleartext() {
         assertEquals(OriginPolicy.LOOPBACK_HINT, OriginPolicy.hint("http://127.0.0.1:19219"))
-        assertTrue(OriginPolicy.hint("http://127.0.0.1:19219")!!.contains("9120"))
+        assertTrue(OriginPolicy.hint("http://127.0.0.1:19219")!!.contains("this phone"))
         assertEquals(OriginPolicy.CLEARTEXT_HINT, OriginPolicy.hint("http://100.85.151.99:9120"))
         assertEquals(OriginPolicy.CLEARTEXT_DENIED, OriginPolicy.hint("http://hermes.example.com:9120"))
         assertNull(OriginPolicy.hint("https://hermes.example.com"))
         assertEquals(OriginPolicy.EMPTY_HINT, OriginPolicy.hint(""))
-        assertTrue(OriginPolicy.hint("")!!.contains("9120"))
+        assertTrue(OriginPolicy.hint("")!!.contains("address"))
     }
 
     @Test

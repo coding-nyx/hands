@@ -17,8 +17,12 @@ object ChatNames {
         profiles.firstOrNull { it.id == profile }?.displayName?.takeIf(String::isNotBlank)
             ?: profile?.takeIf(String::isNotBlank) ?: "Agent"
 
-    fun session(session: SessionRef, profiles: List<ProfileRef>): String =
-        if (session.title == "Bot Chat") agent(session.profileId, profiles) else session.title.ifBlank { session.id }
+    /** The host's placeholder for an untitled session reads as product copy, not a raw default. */
+    fun session(session: SessionRef, profiles: List<ProfileRef>): String = when (session.title) {
+        "Bot Chat" -> agent(session.profileId, profiles)
+        "new thread" -> "New chat"
+        else -> session.title.ifBlank { session.id }
+    }
 
     fun groupSpeaker(event: NativeGroupEvent, group: NativeGroup, profiles: List<ProfileRef>): String {
         if (event.kind == "message.user") return "You"

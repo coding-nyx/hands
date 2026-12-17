@@ -25,20 +25,20 @@ class HandsScreenRenderTest {
                 remote = remote, onPair = onPair)
         } }
     }
-    @Test fun darkStartAndEngineSettings() {
+    @Test fun lightStartAndEngineSettings() {
         show()
         rule.onNodeWithTag("hands.start").assertIsDisplayed()
         capture("hands-light-start")
-        rule.onNodeWithText("Control engine").performScrollTo()
+        rule.onNodeWithText("Control method").performScrollTo()
         capture("hands-light-engine")
     }
     @Test @Config(qualifiers = "w360dp-h800dp-night-xhdpi") fun darkArmedStateAlwaysShowsStop() {
         var stops = 0
-        show(HandsState(serving = true, consent = true, armed = true, client = "Research agent", message = "Controller connected. Stop at any time."), stop = { stops++ })
+        show(HandsState(serving = true, consent = true, armed = true, client = "Research agent", message = "You can stop control at any time here or from the notification."), stop = { stops++ })
         rule.onNodeWithTag("hands.disarm").assertIsDisplayed().performClick()
         assertEquals(1, stops)
         capture("hands-dark-active")
-        rule.onNodeWithText("Control engine").performScrollTo()
+        rule.onNodeWithText("Control method").performScrollTo()
         capture("hands-dark-engine")
     }
     @Test @Config(qualifiers = "w320dp-h720dp-night-xhdpi") fun largeTextKeepsServiceAndClientControlsReachable() {
@@ -47,21 +47,21 @@ class HandsScreenRenderTest {
         rule.onNodeWithTag("hands.stop.service").assertIsDisplayed()
         rule.onNodeWithTag("hands.allow").assertDoesNotExist()
         capture("hands-large-control")
-        rule.onNodeWithTag("hands.tab.clients").performClick()
+        rule.onTab("Clients").performClick()
         rule.onNodeWithTag("hands.token.create").performScrollTo().assertIsDisplayed()
         capture("hands-large-clients")
     }
     @Test fun clientsPageExplainsConnectionWithoutAccount() {
         show()
-        rule.onNodeWithTag("hands.tab.clients").performClick()
+        rule.onTab("Clients").performClick()
         rule.onNodeWithTag("hands.token.create").performScrollTo().assertIsDisplayed()
-        rule.onNodeWithText("No clients connected yet.").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("No agents yet.").performScrollTo().assertIsDisplayed()
         capture("hands-light-clients")
     }
     @Test @Config(qualifiers = "w360dp-h800dp-night-xhdpi") fun remoteConnectionDisplaysPinnedAddressesAndLocalPairAction() {
         var paired = 0
         show(HandsState(serving = true), remote = remoteFixture(), onPair = { paired++ })
-        rule.onNodeWithTag("hands.tab.clients").performClick()
+        rule.onTab("Clients").performClick()
         rule.onNodeWithTag("hands.remote.pair").performScrollTo().assertIsDisplayed().performClick()
         assertEquals(1, paired)
         capture("hands-remote-dark")
@@ -125,7 +125,23 @@ class HandsScreenRenderTest {
 
         rule.onNodeWithTag("hands.pair.copy_prompt").performScrollTo().assertIsDisplayed().performClick()
         org.junit.Assert.assertEquals(sharedPayload, copiedPayload)
-        capture("hands-share-instructions-glass")
+        capture("hands-share-instructions")
+    }
+
+    @Test fun launcherIconPairsWithCompanion() {
+        val context = rule.activity
+        val size = 432
+        val bitmap = android.graphics.Bitmap.createBitmap(size * 2 + 48, size, android.graphics.Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bitmap)
+        canvas.drawColor(android.graphics.Color.rgb(128, 128, 128))
+        listOf(R.drawable.ic_hands_background, R.drawable.ic_hands_foreground).forEach { id ->
+            context.getDrawable(id)!!.apply { setBounds(0, 0, size, size); draw(canvas) }
+        }
+        context.getDrawable(R.drawable.ic_hands)!!.apply { setBounds(size + 48 + 120, 120, size * 2 + 48 - 120, size - 120); draw(canvas) }
+        val file = java.io.File("build/reports/hands-render/hands-launcher-icon.png")
+        file.parentFile?.mkdirs()
+        file.outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        bitmap.recycle()
     }
 
     private fun remoteFixture() = RemoteAccessState(true, "ab12cd34".repeat(8),
@@ -141,3 +157,8 @@ class HandsScreenRenderTest {
         bitmap.recycle()
     }
 }
+
+/** Hands tabs are a core-design SegmentedControl: find a tab by its label and Tab role. */
+internal fun androidx.compose.ui.test.SemanticsNodeInteractionsProvider.onTab(label: String) =
+    onNode(androidx.compose.ui.test.hasText(label) and androidx.compose.ui.test.SemanticsMatcher.expectValue(
+        androidx.compose.ui.semantics.SemanticsProperties.Role, androidx.compose.ui.semantics.Role.Tab))

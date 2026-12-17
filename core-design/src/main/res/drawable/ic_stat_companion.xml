@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Status-bar silhouette: the launcher bubble with its eyes cut out, white on transparent,
+     filling a 20 dp live area centred in 24 dp (x 2-22, y 2.7-21.3). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <group android:scaleX="0.025" android:scaleY="0.025" android:translateX="0" android:translateY="24.74">
+        <path android:fillColor="#FFFFFF" android:fillType="evenOdd" android:pathData="m240-240-92 92q-19 19-43.5 8.5T80-177v-623q0-33 23.5-56.5T160-880h640q33 0 56.5 23.5T880-800v480q0 33-23.5 56.5T800-240H240Z M326.3-665h92.4a23.3 23.3 0 0 1 23.3 23.3v138.4a23.3 23.3 0 0 1 -23.3 23.3h-92.4a23.3 23.3 0 0 1 -23.3 -23.3v-138.4a23.3 23.3 0 0 1 23.3 -23.3Z M541.3-665h92.4a23.3 23.3 0 0 1 23.3 23.3v138.4a23.3 23.3 0 0 1 -23.3 23.3h-92.4a23.3 23.3 0 0 1 -23.3 -23.3v-138.4a23.3 23.3 0 0 1 23.3 -23.3Z" />
+    </group>
+</vector>

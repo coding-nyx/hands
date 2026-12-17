@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="studio_background">#111110</color>
+    <color name="studio_ink">#EDEDEB</color>
+    <color name="studio_text">#EDEDEB</color>
+    <color name="studio_surface_muted">#232220</color>
+    <bool name="studio_light_bars">false</bool>
+    <style name="Theme.HermesHands.Base" parent="android:Theme.Material.NoActionBar" />
+</resources>

@@ -133,6 +133,15 @@ object SessionLists {
         return sessions.filter { it.source.trim().lowercase() == want }
     }
 
+    /** Host sources for runs nobody typed: schedules and monitors. */
+    val SCHEDULED_SOURCES = setOf("cron", "schedule", "scheduler")
+
+    fun isScheduled(session: SessionRef): Boolean = session.source.trim().lowercase() in SCHEDULED_SOURCES
+
+    /** Scheduled runs can outnumber real conversations many times over; hide them unless asked. */
+    fun scheduledVisible(sessions: List<SessionRef>, showScheduled: Boolean): List<SessionRef> =
+        if (showScheduled) sessions else sessions.filterNot(::isScheduled)
+
     /** Drop archived rows unless the operator asked for them. */
     fun archivedVisible(sessions: List<SessionRef>, showArchived: Boolean): List<SessionRef> =
         if (showArchived) sessions else sessions.filterNot { it.archived }

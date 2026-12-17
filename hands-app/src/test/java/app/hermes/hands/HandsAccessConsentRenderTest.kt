@@ -25,18 +25,18 @@ class HandsAccessConsentRenderTest {
     private val clients = listOf(ClientTokens.Client("workstation", "Research workstation"),
         ClientTokens.Client("companion", "Companion on this phone"))
     private val permissions = listOf(
-        HandsPermission("sms_read", "Read SMS", "Read message history only during an approved armed session.", false),
-        HandsPermission("sms_send", "Send SMS", "Allow an armed agent to send messages. Sending is separate from reading.", false),
-        HandsPermission("contacts", "Contacts", "Search names and phone numbers.", true),
-        HandsPermission("call_log", "Call history", "Read recent call records.", false),
-        HandsPermission("calls", "Place calls", "Dial directly; opening the dialer needs no grant.", false),
-        HandsPermission("calendar", "Read calendar", "Read events; adding an event opens your calendar app.", false),
-        HandsPermission("location", "Last known location", "Read an existing location fix; never starts location tracking.", false),
-        HandsPermission("files", "Shared files", "Manage shared internal and removable storage. App-private and protected paths remain blocked.", true, true),
-        HandsPermission("notifications", "Notification access", "Read and act only on apps you explicitly select below.", false, true),
-        HandsPermission("usage", "App usage", "Read recent app usage statistics.", false, true),
-        HandsPermission("dnd", "Do Not Disturb", "Read and change notification interruption mode.", false, true),
-        HandsPermission("brightness", "Modify system settings", "Allow brightness changes.", false, true),
+        HandsPermission("sms_read", "Read SMS", "Message history while in control", false),
+        HandsPermission("sms_send", "Send SMS", "Send messages you ask for", false),
+        HandsPermission("contacts", "Contacts", "Names and phone numbers", true),
+        HandsPermission("call_log", "Call history", "Recent calls, not audio", false),
+        HandsPermission("calls", "Place calls", "Dial a number directly", false),
+        HandsPermission("calendar", "Calendar", "Read events. Adding one opens your calendar.", false),
+        HandsPermission("location", "Location", "Last known location. Never tracks you.", false),
+        HandsPermission("files", "Shared files", "Shared storage. Private app files stay blocked.", true, true),
+        HandsPermission("notifications", "Notification access", "Only apps you choose in Alerts", false, true),
+        HandsPermission("usage", "App usage", "Which apps you used recently", false, true),
+        HandsPermission("dnd", "Do Not Disturb", "Turn interruptions on or off", false, true),
+        HandsPermission("brightness", "System settings", "Change screen brightness", false, true),
     )
     private fun main(tab: Int, requested: (String) -> Unit = {}) {
         rule.setContent { CompanionTheme {
@@ -58,11 +58,11 @@ class HandsAccessConsentRenderTest {
         capture("$name-top")
         rule.onNodeWithTag("hands.permission.brightness").performScrollTo().assertIsDisplayed()
         val viewport = rule.onNodeWithTag("hands.viewport").fetchSemanticsNode().boundsInRoot
-        val tabs = rule.onNodeWithTag("hands.tab.access").fetchSemanticsNode().boundsInRoot
+        val tabs = rule.onTab("Access").fetchSemanticsNode().boundsInRoot
         assertTrue("The scrolling viewport must begin below the tabs", viewport.top >= tabs.bottom)
         capture("$name-bottom")
         // Navigation stays reachable after the long permission list.
-        rule.onNodeWithTag("hands.tab.alerts").assertIsDisplayed()
+        rule.onTab("Alerts").assertIsDisplayed()
     }
     @Test fun accessLight() = access("access-light")
     @Test @Config(qualifiers = "w360dp-h800dp-night-xhdpi") fun accessDark() = access("access-dark")
@@ -90,7 +90,7 @@ class HandsAccessConsentRenderTest {
         rule.onNodeWithTag("hands.notifications.client.companion").performScrollTo().performClick()
         rule.onNodeWithTag("hands.notifications.content.full").performScrollTo().performClick()
         rule.onNodeWithText("60 minutes").performScrollTo().performClick()
-        rule.onNodeWithTag("hands.notifications.save").performScrollTo().assertIsDisplayed().assertIsEnabled()
+        rule.onNodeWithTag("hands.notifications.save").assertIsDisplayed().assertIsEnabled()
         capture("$name-bottom")
         rule.onNodeWithTag("hands.notifications.save").performClick()
         assertEquals(NotificationChoices(true, "companion", setOf("app.synthetic.mail"), "full", 60, false), saved)
@@ -110,7 +110,7 @@ class HandsAccessConsentRenderTest {
                 onSave = { saved = it }, onClose = {})
         } }
         rule.onNodeWithTag("hands.notifications.scope.all").performScrollTo().assertIsDisplayed()
-        rule.onNodeWithTag("hands.notifications.save").performScrollTo().assertIsEnabled().performClick()
+        rule.onNodeWithTag("hands.notifications.save").assertIsEnabled().performClick()
         assertEquals(NotificationChoices(true, "workstation", setOf("*"), "full", 15, true), saved)
     }
     @Test fun notificationConsentCannotStartWithoutAccessRecipientAndObservedApps() {
@@ -118,7 +118,7 @@ class HandsAccessConsentRenderTest {
             NotificationConsentScreen(HandsNotificationState(enabled = true), emptyList(), accessGranted = false,
                 onSave = { fail("Incomplete approval must not save") }, onClose = {})
         } }
-        rule.onNodeWithTag("hands.notifications.save").performScrollTo().assertIsNotEnabled()
+        rule.onNodeWithTag("hands.notifications.save").assertIsNotEnabled()
         capture("notification-consent-missing-access")
     }
     @Test @Config(qualifiers = "w320dp-h720dp-night-xhdpi") fun observedAppFormKeepsSearchAndSavedSelectionsReachableAtLargeText() {

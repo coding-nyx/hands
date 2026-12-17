@@ -74,6 +74,34 @@ class RewindPolicyTest {
         )
     }
 
+    @Test
+    fun regenerateTargetsTheLastDurableUserTurnBeforeAFinishedAnswer() {
+        val rows = listOf(user("10"), assistant("11"), user("20"), tool("21"), assistant("22"))
+        assertEquals("20", RewindPolicy.regenerateTarget(rows)?.id)
+        assertEquals("22", RewindPolicy.regenerableAnswerId(rows))
+    }
+
+    @Test
+    fun regenerateIsUnavailableWhileStreamingOrWithoutAnAnswer() {
+        assertNull(RewindPolicy.regenerateTarget(listOf(user("10"))))
+        assertNull(RewindPolicy.regenerateTarget(listOf(user("10"), assistant("11").copy(streaming = true))))
+        assertNull(RewindPolicy.regenerableAnswerId(listOf(user("10"), assistant("11").copy(streaming = true))))
+        // A local (not yet durable) turn cannot be truncated on the host.
+        assertNull(RewindPolicy.regenerateTarget(listOf(user("u-local"), assistant("11"))))
+        assertNull(RewindPolicy.regenerateTarget(emptyList()))
+    }
+
+    @Test
+    fun onlyTheLatestAnswerAfterTheLastUserTurnCanBeRegenerated() {
+        val rows = listOf(user("10"), assistant("11"), user("20"))
+        assertNull(RewindPolicy.regenerateTarget(rows))
+        assertNull(RewindPolicy.regenerableAnswerId(rows))
+        val reasoning = listOf(user("10"), assistant("11"), assistant("12").copy(reasoning = true))
+        assertEquals("11", RewindPolicy.regenerableAnswerId(reasoning))
+    }
+
+    private fun tool(id: String) = ChatMessage(id = id, role = MessageRole.TOOL, text = id, toolName = "terminal")
+
     private fun user(id: String) = ChatMessage(id = id, role = MessageRole.USER, text = id)
 
     private fun assistant(id: String) =

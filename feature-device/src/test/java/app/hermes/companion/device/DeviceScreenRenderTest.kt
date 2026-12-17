@@ -2,7 +2,10 @@ package app.hermes.companion.device
 
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.*
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.SemanticsMatcher
@@ -44,7 +47,7 @@ class DeviceScreenRenderTest {
                 onPair = {}, onCancel = {}, onRevoke = {}, onArm = { legacy++ }, onEnableA11y = { legacy++ },
                 onEnableNls = { legacy++ }, onConnectHands = { connections++ }, onOpenHands = { opens++ })
         } }
-        rule.onNodeWithTag("device.hands.status").assertTextContains("Connect Hands to enable mobile tools")
+        rule.onNodeWithTag("device.hands.status").assertTextContains("Connect Hands to let Hermes use this phone")
         assertNoLocalControls()
         rule.onNodeWithTag("device.hands.disarm").assertDoesNotExist()
         rule.onNodeWithTag("device.hands.connect").performScrollTo().performClick()
@@ -62,12 +65,41 @@ class DeviceScreenRenderTest {
                 externalHandsBackend = "shizuku", externalHandsTarget = "agent",
                 onPair = {}, onCancel = {}, onRevoke = {}, onArm = { arms++ }, onOpenHands = { opens++ })
         } }
-        rule.onNodeWithTag("device.hands.status").assertTextContains("Connected · control off")
+        rule.onNodeWithTag("device.hands.status").assertTextContains("Connected · control is off")
         rule.onNodeWithTag("device.hands.launch").performScrollTo().performClick()
         rule.runOnIdle { reachable.value = false }
-        rule.onNodeWithTag("device.hands.status").assertTextContains("Hands unavailable · open the app to reconnect")
+        rule.onNodeWithTag("device.hands.status").assertTextContains("Control status unknown")
+        rule.onNodeWithTag("device.hands.lastseen").assertTextContains("Hands hasn't answered yet.")
         rule.onNodeWithTag("device.hands.connect").assertDoesNotExist()
         assertNoLocalControls(); assertEquals(1, opens); assertEquals(0, arms)
+    }
+
+    @Test fun anUnreadableHandsIsUnknownNotOffAndTheCauseIsShownOnce() {
+        val cause = "Companion can't reach Hands. Open Hands to start it."
+        rule.setContent { CompanionTheme {
+            DeviceScreen(PairingPhase.PAIRED, "", "phone", deviceProfileId = "coder", error = null,
+                externalHands = true, externalHandsReachable = false, externalHandsError = cause,
+                externalHandsControlUnknown = true, externalHandsLastKnownOn = true, externalHandsLastSeenMinutes = 5,
+                onPair = {}, onCancel = {}, onRevoke = {})
+        } }
+        val status = rule.onNodeWithTag("device.hands.status")
+        status.assertTextContains("Control status unknown")
+        status.assert(androidx.compose.ui.test.SemanticsMatcher.expectValue(
+            androidx.compose.ui.semantics.SemanticsProperties.StateDescription, "Control status unknown"))
+        rule.onNodeWithTag("device.hands.lastseen").assertTextContains("Last seen with control on, 5 min ago.")
+        rule.onAllNodesWithText(cause, substring = true).assertCountEquals(1)
+        rule.onAllNodesWithText("Can't reach Hands", substring = true, ignoreCase = true).assertCountEquals(1)
+        rule.onNodeWithText("Control off", substring = true).assertDoesNotExist()
+        rule.onNodeWithTag("device.hands.disarm").assertDoesNotExist()
+        capture("device-hands-unknown-light")
+    }
+
+    @Test fun lastSeenReadsInPlainUnits() {
+        assertEquals("Hands hasn't answered yet.", lastSeenText(null, null))
+        assertEquals("Last seen with control off, less than a minute ago.", lastSeenText(false, 0))
+        assertEquals("Last seen with control on, 59 min ago.", lastSeenText(true, 59))
+        assertEquals("Last seen with control on, 3 h ago.", lastSeenText(true, 190))
+        assertEquals("Last seen with control off, 3 days ago.", lastSeenText(false, 3 * 24 * 60 + 5))
     }
 
     @Test fun actualHandsArmOffersStopAndPrivacyPauseRemainsVisible() {
@@ -79,11 +111,11 @@ class DeviceScreenRenderTest {
                 externalHandsPrivacy = privacy.value, externalHandsA11y = false,
                 onPair = {}, onCancel = {}, onRevoke = {}, onDisarm = { stops++ })
         } }
-        rule.onNodeWithTag("device.hands.status").assertTextContains("Armed in Hands")
+        rule.onNodeWithTag("device.hands.status").assertTextContains("Control is on in Hands")
         rule.onNodeWithTag("device.hands.disarm").performScrollTo().performClick()
         assertEquals(1, stops)
         rule.runOnIdle { privacy.value = true }
-        rule.onNodeWithTag("device.hands.status").assertTextContains("Private entry · remote access paused")
+        rule.onNodeWithTag("device.hands.status").assertTextContains("Paused while you enter something private")
         assertNoLocalControls()
     }
 
@@ -116,6 +148,46 @@ class DeviceScreenRenderTest {
         rule.onNodeWithTag("device.id").performScrollTo().assertTextContains("phone")
     }
 
+    @Test fun aDroppedPhoneLaneSaysSoAndOffersPairAgain() {
+        var repairs = 0
+        var laneOpen by mutableStateOf(false)
+        rule.setContent { CompanionTheme {
+            DeviceScreen(PairingPhase.PAIRED, "", "phone", deviceProfileId = "coder", error = null, laneOpen = laneOpen,
+                onPair = {}, onCancel = {}, onRevoke = {}, onRepair = { repairs++ })
+        } }
+        rule.onNodeWithTag("device.lane").assertIsDisplayed()
+        rule.onNodeWithText("Phone control is reconnecting").assertIsDisplayed()
+        rule.onNodeWithTag("device.lane.repair").assertHeightIsAtLeast(48.dp).performClick()
+        assertEquals(1, repairs)
+        // Once the lane is open again the line goes away.
+        laneOpen = true
+        rule.waitForIdle()
+        rule.onNodeWithTag("device.lane").assertDoesNotExist()
+    }
+
+    @Test fun noLaneLineBeforePairingOrWhileConnected() {
+        rule.setContent { CompanionTheme {
+            DeviceScreen(PairingPhase.IDLE, "", null, deviceProfileId = null, error = null, laneOpen = false,
+                onPair = {}, onCancel = {}, onRevoke = {})
+        } }
+        rule.onNodeWithTag("device.lane").assertDoesNotExist()
+    }
+
+    @Test fun phoneProfileRowAppearsOnlyWhenItDiffersFromTheChatAgent() {
+        var chatAgent by mutableStateOf<String?>("coder")
+        rule.setContent { CompanionTheme {
+            DeviceScreen(PairingPhase.PAIRED, "", "phone", deviceProfileId = "coder", error = null, laneOpen = true, chatAgentId = chatAgent,
+                onPair = {}, onCancel = {}, onRevoke = {})
+        } }
+        // Same agent as the header: nothing repeated.
+        rule.onNodeWithTag("device.profile").assertDoesNotExist()
+        chatAgent = "research"
+        rule.waitForIdle()
+        rule.onNodeWithTag("device.profile").assertIsDisplayed()
+        rule.onNodeWithText("Hermes profile").assertIsDisplayed()
+        rule.onNodeWithText("coder").assertIsDisplayed()
+    }
+
     @Test fun pairingRemovalRequiresConfirmationAndCancelPreservesPairing() {
         var revoked = 0
         rule.setContent { CompanionTheme {
@@ -142,7 +214,7 @@ class DeviceScreenRenderTest {
         } }
         rule.onNodeWithTag("device.stream.route").performScrollTo().assertTextContains("https://lab.example\nassistant").performClick()
         rule.onNodeWithText("https://raj.example").performScrollTo().performClick()
-        rule.onNodeWithText("coder", useUnmergedTree = true).performScrollTo().performClick()
+        rule.onAllNodesWithTag("device.stream.profile").filterToOne(hasText("coder")).performScrollTo().performClick()
         assertEquals("https://raj.example", host); assertEquals("coder", profile)
         rule.onNodeWithTag("device.details.close").performClick()
         rule.onNodeWithTag("device.stream.open").performScrollTo().performClick()
@@ -158,6 +230,46 @@ class DeviceScreenRenderTest {
         rule.onNodeWithTag("device.stream.confirm").assertDoesNotExist()
     }
 
+    @Test @Config(qualifiers = "w360dp-h720dp-notnight-xhdpi")
+    fun lightDeviceGolden() = deviceGolden("device-light")
+
+    @Test @Config(qualifiers = "w360dp-h720dp-night-xhdpi")
+    fun darkDeviceGolden() = deviceGolden("device-dark")
+
+    @Test @Config(qualifiers = "w360dp-h720dp-notnight-xhdpi")
+    fun largeTextDeviceGolden() {
+        org.robolectric.RuntimeEnvironment.setFontScale(1.5f)
+        try { deviceGolden("device-large-light", 1.5f) } finally { org.robolectric.RuntimeEnvironment.setFontScale(1f) }
+    }
+
+    @Test fun handsNotInstalledExplainsHowToGetIt() {
+        var checks = 0
+        rule.setContent { CompanionTheme {
+            DeviceScreen(PairingPhase.PAIRED, "", "phone", deviceProfileId = "coder", error = null,
+                handsInstalled = false, onCheckHandsInstalled = { checks++ },
+                onPair = {}, onCancel = {}, onRevoke = {})
+        } }
+        rule.onNodeWithTag("device.hands.status").assertTextContains("Hands isn't installed on this phone")
+        rule.onNodeWithTag("device.hands.get").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag("device.hands.connect").assertDoesNotExist()
+        rule.onNodeWithTag("device.hands.check").performScrollTo().performClick()
+        assertEquals(1, checks)
+        capture("device-hands-missing-light")
+    }
+
+    private fun deviceGolden(name: String, scale: Float = 1f) {
+        rule.activity.actionBar?.hide()
+        rule.setContent { CompanionTheme {
+            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(2f, scale)) {
+            DeviceScreen(PairingPhase.PAIRED, "", "phone", deviceProfileId = "coder", error = null,
+                externalHands = true, externalHandsReachable = true,
+                onPair = {}, onCancel = {}, onRevoke = {})
+            }
+        } }
+        rule.onNodeWithTag("device.hands.status").assertTextContains("Connected", substring = true)
+        capture(name)
+    }
+
     private fun capture(name: String) {
         rule.waitForIdle()
         val view = rule.activity.window.decorView
@@ -166,6 +278,7 @@ class DeviceScreenRenderTest {
         val file = java.io.File("build/reports/device-render/$name.png")
         file.parentFile?.mkdirs()
         file.outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        if (name in setOf("device-light", "device-dark", "device-large-light")) assertPixelGolden(name, bitmap)
         bitmap.recycle()
     }
 }

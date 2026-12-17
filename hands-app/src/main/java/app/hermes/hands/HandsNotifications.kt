@@ -59,6 +59,7 @@ class HandsNotifications internal constructor(
         consentVersion = prefs.getLong("version", 0).coerceAtLeast(0),
     ))
     val state: StateFlow<HandsNotificationState> = _state
+    @Volatile var onAcceptedEvent: ((JSONObject) -> Unit)? = null
     private data class Delivery(val id: String, val cursor: Long, val event: NotifStreamEvent, val version: Long)
     private val ring = ArrayDeque<Delivery>()
     private val acknowledgements = LinkedHashMap<String, Long>()
@@ -362,8 +363,19 @@ class HandsNotifications internal constructor(
         val content = NotificationCapturePolicy.content(DevicePrivacy.sanitize(event.title), DevicePrivacy.sanitize(event.text), mode)
         val safe = event.copy(title = content.first, text = content.second, contentMode = mode)
         if (ring.any { it.event == safe && it.version == state.value.consentVersion }) return@synchronized
-        ring.addLast(Delivery(UUID.randomUUID().toString(), ++cursor, safe, state.value.consentVersion))
+        val deliveryId = UUID.randomUUID().toString()
+        ring.addLast(Delivery(deliveryId, ++cursor, safe, state.value.consentVersion))
         while (ring.size > RING_CAP) ring.removeFirst()
+        onAcceptedEvent?.invoke(
+            JSONObject()
+                .put("delivery_id", deliveryId)
+                .put("package", safe.packageName)
+                .put("title", safe.title)
+                .put("text", safe.text)
+                .put("category", safe.category)
+                .put("content_mode", safe.contentMode)
+                .put("captured_at_ms", safe.capturedAtMs),
+        )
         publish()
     }
 

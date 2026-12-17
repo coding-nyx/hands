@@ -10,11 +10,12 @@ package app.hermes.companion.domain
  */
 object OriginPolicy {
     const val RELAY_PORT = 9120
-    const val EMPTY_HINT = "Hermes Tailscale URL, port 9120 (companion plugin)."
+    const val EMPTY_HINT = "Enter the address of your Hermes dashboard."
     const val LOOPBACK_HINT =
-        "127.0.0.1 is this phone. Use the Hermes Tailscale URL (companion plugin :9120)."
-    const val CLEARTEXT_HINT = "http · cleartext, LAN/Tailscale only"
+        "127.0.0.1 means this phone. Use the address of the computer that runs Hermes instead."
+    const val CLEARTEXT_HINT = "This address isn’t encrypted (http). That’s fine on your home network or Tailscale."
     const val CLEARTEXT_DENIED =
+        // Wire sentinel matched by data-remote; the Connect screen shows ConnectErrors' plain wording instead.
         "cleartext_denied · http:// only for LAN/Tailscale hosts. Use https:// for public hosts."
 
     private val PRIVATE_SUFFIXES = listOf(".local", ".ts.net", ".internal", ".lan", ".home.arpa", ".localdomain")

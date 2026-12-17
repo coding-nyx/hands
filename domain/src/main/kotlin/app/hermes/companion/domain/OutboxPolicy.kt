@@ -90,4 +90,14 @@ object OutboxPolicy {
         (1_000L shl attempts.coerceIn(0, 5)).coerceAtMost(30_000L)
 
     fun giveUp(attempts: Int): Boolean = attempts >= MAX_ATTEMPTS
+
+    /** Every transport failure is retried, but never beyond [MAX_ATTEMPTS]. */
+    fun shouldRetry(fate: SendFate, attemptsAfterFailure: Int): Boolean =
+        fate != SendFate.FAILED && !giveUp(attemptsAfterFailure)
+
+    fun pendingMessage(attemptsAfterFailure: Int): String =
+        "Host unavailable · message pending (retry $attemptsAfterFailure/$MAX_ATTEMPTS)"
+
+    fun restoreDraft(currentDraft: String, failedText: String): String =
+        currentDraft.ifBlank { failedText }
 }

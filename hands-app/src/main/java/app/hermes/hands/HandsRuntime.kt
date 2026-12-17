@@ -34,6 +34,9 @@ internal object AccessibilityReadiness {
 
 data class HandsState(
     val serving: Boolean = false,
+    val alwaysOn: Boolean = false,
+    val allowUnattendedRearm: Boolean = true,
+    val batteryUnrestricted: Boolean = false,
     val consent: Boolean = false,
     val armed: Boolean = false,
     val backend: String = "hybrid",
@@ -65,22 +68,44 @@ class HandsRuntime(
     private val _localAuthorization = MutableStateFlow<String?>(null)
     val localAuthorization: StateFlow<String?> = _localAuthorization
     private val _state = MutableStateFlow(HandsState(
+        alwaysOn = preferences.getBoolean("always_on", false),
+        allowUnattendedRearm = preferences.getBoolean("allow_unattended_rearm", true),
+        batteryUnrestricted = HandsAlwaysOn.isBatteryUnrestricted(context),
         backend = preferences.getString("backend", "hybrid") ?: "hybrid",
         target = preferences.getString("target", "agent") ?: "agent",
         protectedPackages = preferences.getStringSet("protected", emptySet()).orEmpty().toSet(),
     ))
     val state: StateFlow<HandsState> = _state
-    private val lease = ControlLease(SystemClock::elapsedRealtime)
+    internal val lease = ControlLease(SystemClock::elapsedRealtime)
     private val commands = ReentrantLock()
     private val cleanup = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val pairingBoundary = LocalPairingBoundary(commands, { revokeControl() },
         remotePairing::openWindow, ::requirePairingReady,
         { _localAuthorization.value != null || remotePairing.state.value.let { it.open || it.pending != null } })
     val secureEntry by lazy { HandsSecureEntryController(context, this) }
-    val notifications by lazy { HandsNotifications(context, { state.value.protectedPackages },
-        { DevicePrivacy.active || pairingBoundary.isProtected }) }
+    internal val eventEngine: HandsEventEngine by lazy {
+        HandsEventEngine(context).also { engine ->
+            engine.mayReadNotificationContent = { id -> notifications.state.value.let { it.enabled && it.clientId == id } }
+        }
+    }
+    val notifications: HandsNotifications by lazy {
+        HandsNotifications(context, { state.value.protectedPackages },
+            { DevicePrivacy.active || pairingBoundary.isProtected }).also { n ->
+            n.onAcceptedEvent = { payload -> eventEngine.emit("notification", payload) }
+        }
+    }
     private val deviceTools by lazy { HandsDeviceTools(context, protectedPackages = { state.value.protectedPackages }, targetIsAgent = { state.value.target == "agent" }) }
     private val secureSettingsTools by lazy { HandsSecureSettingsTools(context, protectedPackages = { state.value.protectedPackages }) }
+    private val connectivityTools by lazy { HandsConnectivityTools(context) { cmd -> runShizukuShell(cmd) } }
+    private val pimTelephonyTools by lazy { HandsPimTelephonyTools(context) }
+    private val packageIntentTools by lazy {
+        HandsPackageIntentTools(
+            context = context,
+            isProtectedPackage = { pkg -> DeviceLanePolicy.isProtected(pkg, state.value.protectedPackages + context.packageName) },
+            runShell = { cmd -> runShizukuShell(cmd) },
+        )
+    }
+    private val cameraOcrTools by lazy { HandsCameraOcrTools(context, captureScreen = { captureScreenForOcr() }) }
     @Volatile private var approvedPermissions: String? = null
     @Volatile var screenHost: AgentScreenHost? = null
     @Volatile private var observation: ScreenObservation? = null
@@ -103,6 +128,61 @@ class HandsRuntime(
         _state.value = state.value.copy(backend = backend, target = target)
     }
 
+    @Synchronized fun setAlwaysOn(enabled: Boolean) {
+        HandsAlwaysOn.setEnabled(context, enabled)
+        _state.value = state.value.copy(
+            alwaysOn = enabled,
+            batteryUnrestricted = HandsAlwaysOn.isBatteryUnrestricted(context),
+        )
+    }
+
+    @Synchronized fun setAllowUnattendedRearm(enabled: Boolean) {
+        preferences.edit().putBoolean("allow_unattended_rearm", enabled).apply()
+        _state.value = state.value.copy(allowUnattendedRearm = enabled)
+    }
+
+    private fun runShizukuShell(cmd: String): JSONObject {
+        if (!shizuku.status.value.bound) {
+            if (shizuku.status.value.running && shizuku.status.value.permissionGranted) {
+                runCatching { shizuku.connect(waitMs = 1000) }
+            }
+        }
+        check(shizuku.status.value.bound) { "shizuku_required" }
+        val res = shizuku.execute("device.shell.exec", JSONObject().put("command", cmd), 0)
+        if (!res.optBoolean("ok")) {
+            val code = res.optJSONObject("error")?.optString("code").takeIf { !it.isNullOrBlank() } ?: "shizuku_command_failed"
+            throw IllegalStateException(code)
+        }
+        return res.optJSONObject("result") ?: JSONObject()
+    }
+
+    private fun captureScreenForOcr(): JSONObject {
+        val reply = screenCommand("device.screenshot", JSONObject()) {}
+        if (!reply.optBoolean("ok")) {
+            val code = reply.optJSONObject("error")?.optString("code").takeIf { !it.isNullOrBlank() } ?: "screenshot_failed"
+            throw IllegalStateException(code)
+        }
+        return reply.getJSONObject("result")
+    }
+
+    /** [owner] is the client that scheduled the run; only it is shown the arguments. */
+    fun executeScheduled(id: String, action: String, args: JSONObject, owner: String? = null) {
+        eventEngine.emit(
+            "scheduler",
+            JSONObject()
+                .put("id", id)
+                .put("action", action)
+                .put("args", args),
+            owner,
+        )
+    }
+
+    @Synchronized fun refreshNetworkEndpoints() {
+        if (_remoteAccess.value.enabled) {
+            _remoteAccess.value = _remoteAccess.value.copy(endpoints = remoteEndpoints())
+        }
+    }
+
     fun protect(packages: Set<String>) {
         require(packages.size <= 100 && packages.all { DeviceLanePolicy.normalizePackage(it) == it })
         disarmControl()
@@ -110,10 +190,57 @@ class HandsRuntime(
         _state.value = state.value.copy(protectedPackages = packages.toSet())
     }
 
+    /** Destinations agents asked to send phone events to, and which of them the owner has allowed. */
+    val webhookDestinations: StateFlow<List<WebhookDestination>> get() = eventEngine.destinations
+    fun allowWebhookDestination(authority: String) = eventEngine.approveDestination(authority)
+    fun removeWebhookDestination(authority: String) = eventEngine.removeDestination(authority)
+
     fun revokeClient(id: String) {
-        if (activeClientId == id) disarmControl()
-        notifications.onClientRevoked(id)
-        tokens.revoke(id)
+        // The credential goes first: even if stopping what the client held fails, the token no longer works.
+        try { tokens.revoke(id) } finally { forgetClientImpl(id) }
+    }
+
+    /**
+     * Ends everything a client held (control, notification scope, event subscriptions). The token itself is removed
+     * separately, and first. Each step is tried even if an earlier one fails, failures are logged, and if stopping control
+     * itself fails the lease is revoked directly: a client's lease must never outlive its token.
+     */
+    private fun forgetClient(id: String) {
+        try {
+            if (activeClientId == id || lease.holders().any { it.owner.startsWith("$id:") }) {
+                try { stopControlForRemovedClient() }
+                catch (failure: Exception) {
+                    android.util.Log.w("HandsRuntime", "Stopping control for a removed client failed; stopping it directly", failure)
+                    emergencyStop()
+                }
+            }
+        } finally {
+            try { notifications.onClientRevoked(id) } catch (failure: Exception) { android.util.Log.w("HandsRuntime", "Could not end a removed client's notification sharing", failure) }
+            try { eventEngine.onClientRevoked(id) } catch (failure: Exception) { android.util.Log.w("HandsRuntime", "Could not end a removed client's event subscriptions", failure) }
+        }
+    }
+
+    /** Replaceable in tests: ends everything a removed client held. */
+    internal var forgetClientImpl: (String) -> Unit = ::forgetClient
+    /** Replaceable in tests: the normal way control is stopped for a removed client. */
+    internal var stopControlForRemovedClient: () -> Unit = ::disarmControl
+
+    /**
+     * Last resort when [disarmControl] itself fails: every step is tried on its own, so one failure cannot leave the lease,
+     * the agent screen or the privileged session running. Mirrors [revokeControl] without anything that could throw again.
+     */
+    internal fun emergencyStop() {
+        fun step(name: String, block: () -> Unit) { try { block() } catch (failure: Throwable) { android.util.Log.w("HandsRuntime", "Emergency stop: $name failed", failure) } }
+        step("lease") { synchronized(holderClassification) { lease.revoke(); directOnlyHolders.clear() } }
+        approvedPermissions = null
+        privilegedSession = 0
+        activeClientId = null
+        step("privileged session") { shizuku.cancelAsync() }
+        step("agent screen") { screenHost?.closeScreen() }
+        step("screen hold") { physicalHold.release(); standaloneHold.release() }
+        step("private entry") { secureEntry.cancelPending() }
+        step("speech") { SpeechToolbox.stop() }
+        step("state") { _state.value = state.value.copy(consent = false, armed = false, displayId = -1, client = "No active controller", message = "Control is off.") }
     }
 
     fun configureNotifications(enabled: Boolean, clientId: String?, packages: Set<String>, content: String,
@@ -150,7 +277,8 @@ class HandsRuntime(
         notifications.refresh()
     }
 
-    fun issueLocalClient(label: String, approvalId: String, protectedAdditions: Set<String> = emptySet()): Pair<ClientTokens.Client, String> {
+    fun issueLocalClient(label: String, approvalId: String, protectedAdditions: Set<String> = emptySet(),
+        callerPackage: String? = null): Pair<ClientTokens.Client, String> {
         check(_localAuthorization.value == approvalId) { "approval_cancelled" }
         requireLocalAuthorizationReady()
         if (protectedAdditions.isNotEmpty()) {
@@ -159,12 +287,23 @@ class HandsRuntime(
             preferences.edit().putStringSet("protected", combined).apply()
             _state.value = state.value.copy(protectedPackages = combined)
         }
-        val issued = tokens.issue(label)
+        // The old credential stays valid until the new one is confirmed: a cancelled approval undoes only the new one.
+        val issued = tokens.issueFor(label, callerPackage, replaceExisting = false)
         if (_localAuthorization.value != approvalId) {
-            tokens.revoke(issued.first.id)
+            tokens.revoke(issued.client.id)
             throw IllegalStateException("approval_cancelled")
         }
-        return issued
+        // Re-approving an app replaces its old access. Remove the old tokens first, then what they held. Anything that
+        // fails from here on withdraws the new credential too, so the outcome is all or nothing and no slot (of 32) leaks
+        // behind a credential the caller never received.
+        try {
+            if (issued.replaced.isNotEmpty()) tokens.revokeAll(issued.replaced.map { it.id })
+            issued.replaced.forEach { forgetClientImpl(it.id) }
+        } catch (failure: Throwable) {
+            runCatching { tokens.revoke(issued.client.id) }
+            throw failure
+        }
+        return issued.client to issued.token
     }
 
     private fun requireLocalAuthorizationReady() {
@@ -184,8 +323,15 @@ class HandsRuntime(
         _remoteAccess.value = RemoteAccessState(message = "Starting encrypted access…", starting = true, autoStart = true)
         try {
             val identity = tlsIdentityFactory(context)
-            val next = HandsHttpServer(tokens::authenticate, { status() }, ::command,
-                port = 8766, remoteIdentity = identity, pair = remotePairing::request)
+            val next = HandsHttpServer(
+                tokens::authenticate,
+                { status() },
+                ::command,
+                port = 8766,
+                remoteIdentity = identity,
+                pair = remotePairing::request,
+                streamEvents = { reader, listener -> eventEngine.addClientStreamListener(reader.id, listener) },
+            )
             next.start()
             remoteServer = next
             _remoteAccess.value = RemoteAccessState(true, identity.fingerprint, remoteEndpoints(),
@@ -218,7 +364,7 @@ class HandsRuntime(
     }
 
     private fun requirePairingReady() {
-        check(remoteAccess.value.enabled) { "Enable LAN / Tailscale access first." }
+        check(remoteAccess.value.enabled) { "Turn on remote access first." }
         check(isScreenOn() && !isLocked() && !DevicePrivacy.active) { "Unlock the phone before pairing an agent." }
     }
 
@@ -304,7 +450,7 @@ class HandsRuntime(
     /** Local preview uses the same approved session; it never acquires a remote controller lease. */
     fun openPreview(): Int {
         check(state.value.serving && (state.value.target == "agent" || state.value.target == "auto")) { "Start the service and select the agent screen first." }
-        check(state.value.backend != "accessibility") { "Select Shizuku or Hybrid for the separate agent screen." }
+        check(state.value.backend != "accessibility") { "Choose Automatic control or Shizuku to use the separate agent screen." }
         val epoch = lease.currentEpoch()
         if (privilegedSession == 0L) privilegedSession = shizuku.beginSession()
         check(state.value.serving && lease.currentEpoch() == epoch) { "disarmed" }
@@ -315,9 +461,16 @@ class HandsRuntime(
 
     @Synchronized fun startServer() {
         if (server != null) return
-        val next = HandsHttpServer(tokens::authenticate, { status() }, ::command)
+        runCatching { sweepStagedApks() }
+        val next = HandsHttpServer(
+            tokens::authenticate,
+            { status() },
+            ::command,
+            streamEvents = { reader, listener -> eventEngine.addClientStreamListener(reader.id, listener) },
+        )
         next.start()
         server = next
+        eventEngine.startMonitoring()
         _state.value = state.value.copy(serving = true)
         if (preferences.getBoolean("remote_enabled", true)) {
             runCatching { startRemoteInternal() }
@@ -327,6 +480,7 @@ class HandsRuntime(
         _state.value = state.value.copy(serving = false)
         disarmControl()
         notifications.close()
+        eventEngine.stopMonitoring()
         disableRemote(clearPreference = false)
         standaloneDeadline = 0L
         standaloneHold.release()
@@ -355,8 +509,14 @@ class HandsRuntime(
         if (standaloneDeadline != 0L && (standaloneDeadline <= SystemClock.elapsedRealtime() || !standaloneHold.isHeld)) {
             standaloneDeadline = 0L; standaloneHold.release()
         }
-        _state.value = state.value.copy(consent = approved, armed = lease.active(), client = controllerLabel,
-            message = message ?: state.value.message)
+        _state.value = state.value.copy(
+            alwaysOn = HandsAlwaysOn.isEnabled(context),
+            batteryUnrestricted = HandsAlwaysOn.isBatteryUnrestricted(context),
+            consent = approved,
+            armed = lease.active(),
+            client = controllerLabel,
+            message = message ?: state.value.message,
+        )
         try {
             // Both targets require an unlocked phone. Keep the visible, bounded hold
             // while an agent reasons, without waking a sleeping or locked device.
@@ -367,6 +527,105 @@ class HandsRuntime(
             this.message("Screen hold stopped. Check the floating-screen permission and unlock the phone before retrying.")
         }
         } finally { commands.unlock() }
+    }
+
+    private fun packageDenyRules(): List<String> = LaunchGuard.denyRules(state.value.protectedPackages, context.packageName)
+    private fun requirePackageAllowed(pkg: String) = LaunchGuard.requireAllowed(pkg, state.value.protectedPackages, context.packageName)
+
+    /** Reads the package name inside an APK; replaceable in tests (Robolectric cannot parse a real APK). */
+    internal var archivePackageName: (String) -> String? = { path ->
+        runCatching { context.packageManager.getPackageArchiveInfo(path, 0)?.packageName }.getOrNull()
+    }
+
+    /** The package name inside an APK Hands can read, or null. */
+    private fun apkPackage(path: String): String? = archivePackageName(path)?.takeIf { it.isNotBlank() }
+
+    private val stagedApkDir: java.io.File get() = java.io.File(context.cacheDir, "hands-install")
+    /** Replaceable in tests. */
+    internal var wallClock: () -> Long = System::currentTimeMillis
+
+    /**
+     * Removes staged APK copies older than [maxAgeMs]. The system installer reads a copy only after the person taps
+     * Install, which Hands cannot observe, so a copy stays until it is this old (or its install was refused here);
+     * a newer install never removes another install's copy.
+     */
+    internal fun sweepStagedApks(maxAgeMs: Long = STAGED_APK_MAX_AGE_MS) {
+        stagedApkDir.listFiles()?.forEach { if (wallClock() - it.lastModified() > maxAgeMs) it.delete() }
+    }
+
+    /**
+     * A private copy of an APK that only Hands can write, so the file cannot be swapped between the package-name check
+     * and the install. Each install gets its own file name. Null when the source cannot be read.
+     */
+    private fun stageApk(path: String): java.io.File? = runCatching {
+        val source = java.io.File(path)
+        require(source.isFile && source.canRead())
+        stagedApkDir.mkdirs()
+        sweepStagedApks()
+        java.io.File(stagedApkDir, "${java.util.UUID.randomUUID()}.apk").also { source.copyTo(it, overwrite = false) }
+    }.getOrNull()
+
+    /**
+     * Guards and then runs an install or uninstall. Whether Shizuku is bound is read once, used for both the guard and
+     * the choice of path, and read again before dispatch: if it changed in between (Shizuku dropped), the command is
+     * refused with `guard_unavailable` rather than sent down the other path with arguments checked for this one.
+     */
+    internal fun runPackageAction(
+        action: String, args: JSONObject, shizukuBound: () -> Boolean, serviceEnforcesGuard: () -> Boolean,
+        viaShizuku: (JSONObject) -> JSONObject, viaInstaller: (JSONObject) -> JSONObject,
+    ): JSONObject {
+        val bound = shizukuBound()
+        val checked = guardPackageAction(action, args, bound, serviceEnforcesGuard)
+        if (shizukuBound() != bound) {
+            // Do not leave the private copy behind for an install that is not going to happen.
+            checked.optString("path").takeIf { it != args.optString("path") }?.let { java.io.File(it).delete() }
+            throw IllegalStateException("guard_unavailable")
+        }
+        val silentUninstall = action == "device.apps.uninstall" && args.optBoolean("silent", false)
+        val privileged = bound && (action == "device.apps.install" || silentUninstall)
+        return if (privileged) viaShizuku(checked) else viaInstaller(checked)
+    }
+
+    /**
+     * The one rule for opening, installing and uninstalling apps (see [LaunchGuard]): refuses with `protected_package`
+     * (or `apk_unreadable`, `guard_unavailable`) and returns the arguments to act on. For an install through the
+     * installer screen, the APK is copied to a private file, its package name is checked on the copy, and the copy is
+     * what gets installed. When a Shizuku service does the work, the service is asked to prove it enforces the deny list
+     * first (an older one would ignore it), the deny list is attached (replacing anything the agent sent), and the
+     * service reads the APK itself as the shell user, so a name Hands can read is only a first check here.
+     */
+    internal fun guardPackageAction(action: String, args: JSONObject, shizukuBound: Boolean, serviceEnforcesGuard: () -> Boolean): JSONObject {
+        when (action) {
+            "device.open_app" -> requirePackageAllowed(args.optString("package"))
+            "device.apps.uninstall" -> {
+                requirePackageAllowed(args.optString("package"))
+                if (args.optBoolean("silent", false) && shizukuBound) {
+                    check(serviceEnforcesGuard()) { "guard_unavailable" }
+                    return JSONObject(args.toString()).put("deny_packages", JSONArray(packageDenyRules()))
+                }
+            }
+            "device.apps.install" -> {
+                args.optString("package").takeIf { it.isNotBlank() }?.let(::requirePackageAllowed)
+                val path = args.optString("path")
+                if (shizukuBound) {
+                    check(serviceEnforcesGuard()) { "guard_unavailable" }
+                    if (path.isNotBlank()) apkPackage(path)?.let(::requirePackageAllowed)
+                    return JSONObject(args.toString()).put("deny_packages", JSONArray(packageDenyRules()))
+                }
+                if (path.isNotBlank()) {
+                    val staged = stageApk(path) ?: throw IllegalStateException("apk_unreadable")
+                    try { requirePackageAllowed(apkPackage(staged.absolutePath) ?: throw IllegalStateException("apk_unreadable")) }
+                    catch (failure: Exception) { staged.delete(); throw failure }
+                    return JSONObject(args.toString()).put("path", staged.absolutePath)
+                }
+            }
+        }
+        return args
+    }
+
+    /** This Hands build's version name, for `/v1/status`; null when Android cannot say. */
+    private val appVersion: String? by lazy {
+        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull()?.takeIf { it.isNotBlank() }
     }
 
     fun leaseRemainingSeconds(): Long = lease.remainingSeconds()
@@ -384,7 +643,11 @@ class HandsRuntime(
             "auto" -> if ((locked || !screenOn || !accessibilityReady()) && (st.backend != "accessibility" && engine.bound && engine.permissionGranted)) "agent" else "primary"
             else -> st.target
         }
-        return ok(JSONObject().put("service", "hermes-hands").put("protocol_version", 1)
+        return ok(JSONObject().put("service", "hermes-hands").put("protocol_version", PROTOCOL_VERSION)
+            .put("min_companion", MIN_COMPANION_VERSION_CODE)
+            .also { reply -> appVersion?.let { reply.put("app_version", it) } }
+            .put("always_on", st.alwaysOn).put("allow_unattended_rearm", st.allowUnattendedRearm)
+            .put("battery_unrestricted", st.batteryUnrestricted)
             .put("armed", st.armed).put("consent_approved", st.consent).put("backend", st.backend)
             .put("target", st.target).put("effective_target", effectiveTarget)
             .put("expires_in_seconds", lease.remainingSeconds()).put("a11y_bound", CompanionAccessibilityService.bound)
@@ -411,6 +674,11 @@ class HandsRuntime(
         if (!controller.matches(Regex("[A-Za-z0-9_.:-]{1,128}"))) return error("bad_args", "A controller_id is required")
         val owner = client.id + ":" + controller
         if (action == "device.status" || action == "device.agent_screen.status") return status()
+        // A client can always withdraw its own access, even while control is paused for private entry or pairing.
+        if (action == REVOKE_SELF) return try {
+            revokeClient(client.id)
+            ok(JSONObject().put("revoked", true))
+        } catch (failure: Exception) { failure(failure) }
         if (action == "device.agent_screen.stop") { disarm(); return status() }
         if (action == "device.disarm") {
             if (request.has("lease_id")) try {
@@ -466,6 +734,7 @@ class HandsRuntime(
             check(notifications.state.value.consentVersion == version) { "notification_scope_changed" }
             result ?: error("unsupported_action", action)
         } catch (failure: Exception) { failure(failure) }
+        if (action in RECORDER_ACTIONS) return error("recorder_disabled", "Hands recorder is disabled in this build.")
         if (action in HandsDeviceTools.META_ACTIONS) return try {
             (deviceTools.execute(action, args, ::readPermit) ?: error("unsupported_action", action)).also { reply ->
                 if (action == "device.accessibility.status" && reply.optBoolean("ok")) {
@@ -494,10 +763,20 @@ class HandsRuntime(
             acquired = synchronized(holderClassification) {
                 check(state.value.serving) { "service_unavailable" }
                 if (!lease.approved()) {
+                    check(selected.allowUnattendedRearm) { "local_consent_required" }
                     approvedPermissions = MobilePermissions.signature(context)
                     lease.approve()
                 }
-                lease.acquire(owner, args.optInt("duration_seconds", 3600)).also { directOnlyHolders.add(it.id) }
+                if (selected.allowUnattendedRearm && lease.active()) {
+                    runCatching { lease.acquire(owner, args.optInt("duration_seconds", 3600)) }
+                        .getOrElse {
+                            lease.revoke()
+                            lease.approve()
+                            lease.acquire(owner, args.optInt("duration_seconds", 3600))
+                        }
+                } else {
+                    lease.acquire(owner, args.optInt("duration_seconds", 3600))
+                }.also { directOnlyHolders.add(it.id) }
             }
             if (shouldHoldPhysical) runCatching { physicalHold.renew((lease.remainingSeconds() * 1000).coerceAtLeast(1)) }
             val engine = shizuku.status.value
@@ -575,7 +854,7 @@ class HandsRuntime(
             activeClientId = client.id
             controllerLabel = client.label
             observation = null
-            refresh("Controller connected. Stop at any time.")
+            refresh("You can stop control at any time here or from the notification.")
             check(pairingBoundary.epoch == pairingEpoch && !pairingBoundary.isProtected) { "pairing_active" }
             lease.require(owner, acquired.id)
             check(tokens.clients().any { it.id == client.id }) { "unauthorized" }
@@ -648,25 +927,20 @@ class HandsRuntime(
                     require(cmd.isNotBlank()) { "bad_args" }
                     shizuku.execute("device.shell.exec", args, 0)
                 }
-                action == "device.apps.install" -> {
-                    if (shizuku.status.value.bound) {
-                        shizuku.execute("device.apps.install", args, 0)
-                    } else {
-                        checkNotNull(deviceTools.execute(action, args) { executionPermit() })
-                    }
-                }
-                action == "device.apps.uninstall" -> {
-                    val silent = args.optBoolean("silent", false)
-                    if (silent && shizuku.status.value.bound) {
-                        shizuku.execute("device.apps.uninstall", args, 0)
-                    } else {
-                        checkNotNull(deviceTools.execute(action, args) { executionPermit() })
-                    }
-                }
+                action == "device.apps.install" || action == "device.apps.uninstall" -> runPackageAction(
+                    action, args, { shizuku.status.value.bound }, { shizuku.packageGuardCapable() },
+                    { checked -> shizuku.execute(action, checked, 0) },
+                    { checked -> checkNotNull(deviceTools.execute(action, checked) { executionPermit() }) })
                 action == "device.secure_entry" -> ok(secureEntry.command(owner, args) { executionPermit(allowPrivate = true) })
                 action in HandsNotifications.ACTIONS -> checkNotNull(notifications.command(client.id, action, args) { executionPermit() })
+                action in RECORDER_ACTIONS -> error("recorder_disabled", "Hands recorder is disabled in this build.")
                 action in HandsSecureSettingsTools.ACTIONS -> checkNotNull(secureSettingsTools.execute(action, args) { executionPermit() })
                 action in HandsDeviceTools.ACTIONS -> checkNotNull(deviceTools.execute(action, args) { executionPermit() })
+                action in HandsConnectivityTools.ACTIONS -> ok(checkNotNull(connectivityTools.execute(action, args) { executionPermit() }))
+                action in HandsPimTelephonyTools.ACTIONS -> ok(checkNotNull(pimTelephonyTools.execute(action, args, client.id) { executionPermit() }))
+                action in HandsPackageIntentTools.ACTIONS -> ok(checkNotNull(packageIntentTools.execute(action, args) { executionPermit() }))
+                action in HandsCameraOcrTools.ACTIONS -> ok(checkNotNull(cameraOcrTools.execute(action, args) { executionPermit() }))
+                action in HandsEventEngine.ACTIONS -> ok(checkNotNull(eventEngine.execute(action, client.id, args) { executionPermit() }))
                 action in SCREEN_ACTIONS -> screenCommand(action, args) { executionPermit() }
                 else -> directCommand(action, args)
             }
@@ -727,6 +1001,32 @@ class HandsRuntime(
     }
 
     private fun screenCommand(action: String, args: JSONObject, checkAllowed: () -> Unit): JSONObject {
+        if (action in HandsUiMacros.ACTIONS) {
+            checkAllowed()
+            val macroResult = HandsUiMacros.execute(
+                action = action,
+                args = args,
+                checkAllowed = checkAllowed,
+                snapshotFn = {
+                    val snap = screenCommand("device.snapshot", args, checkAllowed)
+                    if (!snap.optBoolean("ok")) {
+                        val code = snap.optJSONObject("error")?.optString("code").takeIf { !it.isNullOrBlank() } ?: "observation_unavailable"
+                        throw IllegalStateException(code)
+                    }
+                    snap.getJSONObject("result")
+                },
+                actionFn = { subAct, subArgs ->
+                    val sub = if (subAct == "device.clipboard.set") directCommand(subAct, subArgs)
+                    else screenCommand(subAct, subArgs, checkAllowed)
+                    if (!sub.optBoolean("ok")) {
+                        val code = sub.optJSONObject("error")?.optString("code").takeIf { !it.isNullOrBlank() } ?: "action_failed"
+                        throw IllegalStateException(code)
+                    }
+                    sub.optJSONObject("result") ?: JSONObject()
+                },
+            )
+            return ok(macroResult)
+        }
         val st = state.value
         val km = context.getSystemService(KeyguardManager::class.java)
         val locked = km?.isKeyguardLocked == true
@@ -764,11 +1064,15 @@ class HandsRuntime(
         }
 
         val display = if (agent) effectiveDisplayId.takeIf { it > 0 } ?: throw IllegalStateException("agent_screen_unavailable") else 0
-        if (display == 0 && (locked || !screenOn)) throw IllegalStateException(if (locked) "screen_locked" else "screen_off")
-        val privileged = agent || st.backend == "shizuku" || (st.backend == "hybrid" && !accessibilityReady())
+        if (display == 0 && (locked || !screenOn) && action != "device.display.move_task") {
+            throw IllegalStateException(if (locked) "screen_locked" else "screen_off")
+        }
+        val privileged = agent || st.backend == "shizuku" || (st.backend == "hybrid" && !accessibilityReady()) || action == "device.display.move_task"
         val targetPkg = args.optString("package")
         val protected = st.protectedPackages + context.packageName
         check(!DeviceLanePolicy.isProtected(targetPkg, protected)) { "protected_package" }
+        // Opening an app by name is a launch like any other: never Settings, an installer or a permission screen.
+        if (action == "device.open_app") guardPackageAction(action, args, false) { true }
         if (privileged) {
             if (!shizuku.status.value.bound && shizuku.status.value.running && shizuku.status.value.permissionGranted) {
                 runCatching { shizuku.connect(waitMs = 1000) }
@@ -776,7 +1080,7 @@ class HandsRuntime(
             check(shizuku.status.value.bound) { "shizuku_unavailable" }
             if (privilegedSession == 0L) privilegedSession = shizuku.beginSession()
             val foreground = shizuku.foregroundPackage(display)
-            if (action !in setOf("device.open_app", "device.apps", "device.snapshot", "device.screenshot")) {
+            if (action !in setOf("device.open_app", "device.apps", "device.snapshot", "device.screenshot", "device.display.move_task")) {
                 check(!foreground.isNullOrBlank()) { "screen_unavailable" }
             }
             if (!foreground.isNullOrBlank()) {
@@ -802,8 +1106,27 @@ class HandsRuntime(
             observation = view
             val (w, h) = service.displaySize()
             return JSONObject().put("app", view.app).put("size", JSONObject().put("w", w).put("h", h))
-                .put("nodes", JSONArray(view.nodes.map { node -> JSONObject().put("ref", node.ref).put("role", node.role)
-                    .put("text", node.text).put("clickable", node.clickable).put("bounds", JSONArray(node.bounds)) }))
+                .put("nodes", JSONArray(view.nodes.map { node ->
+                    JSONObject()
+                        .put("ref", node.ref)
+                        .put("role", node.role)
+                        .put("text", node.text)
+                        .put("content_desc", node.contentDesc)
+                        .put("description", node.contentDesc)
+                        .put("resource_id", node.resourceId)
+                        .put("hint", node.hint)
+                        .put("clickable", node.clickable)
+                        .put("long_clickable", node.longClickable)
+                        .put("checkable", node.checkable)
+                        .put("checked", node.checked)
+                        .put("selected", node.selected)
+                        .put("editable", node.editable)
+                        .put("enabled", node.enabled)
+                        .put("focused", node.focused)
+                        .put("scrollable", node.scrollable)
+                        .put("password", node.password)
+                        .put("bounds", JSONArray(node.bounds))
+                }))
                 .put("captured_at_ms", view.capturedAtMs).put("generation", view.generation).put("window_id", view.windowId)
                 .put("snapshot_id", view.snapshotId).put("display_id", 0)
         }
@@ -845,6 +1168,42 @@ class HandsRuntime(
                     service.clickAt(x, y)
                 }
             }
+            "device.long_press" -> {
+                val duration = args.optLong("duration_ms", 650L).coerceIn(400L, 5000L)
+                val ref = args.optString("ref")
+                if (ref.isNotBlank()) {
+                    service.longClick(node(ref), duration)
+                } else {
+                    val (w, h) = service.displaySize()
+                    val x = coordinate(args, "x", w); val y = coordinate(args, "y", h)
+                    service.longClickAt(x, y, duration)
+                }
+            }
+            "device.double_tap" -> {
+                val ref = args.optString("ref")
+                if (ref.isNotBlank()) {
+                    service.doubleTap(node(ref))
+                } else {
+                    val (w, h) = service.displaySize()
+                    val x = coordinate(args, "x", w); val y = coordinate(args, "y", h)
+                    service.doubleTapAt(x, y)
+                }
+            }
+            "device.pinch" -> {
+                val (w, h) = service.displaySize()
+                val c = when {
+                    args.has("ref") -> center(args.getString("ref"))
+                    args.has("x") && args.has("y") -> coordinate(args, "x", w) to coordinate(args, "y", h)
+                    else -> (w / 2f) to (h / 2f)
+                }
+                val scale = args.optDouble("scale", 1.5)
+                require(scale.isFinite() && scale > 0.0 && scale <= 10.0)
+                val duration = args.optLong("duration_ms", 350L).coerceIn(50L, 2000L)
+                val minEdge = minOf(w, h).toFloat()
+                val startR = if (scale >= 1.0) minEdge * 0.08f else minEdge * 0.32f
+                val endR = (startR * scale.toFloat()).coerceIn(16f, minEdge * 0.45f)
+                service.pinch(c.first, c.second, startR, endR, duration)
+            }
             "device.swipe" -> {
                 val (w, h) = service.displaySize()
                 val from = if (args.has("from_ref")) center(args.getString("from_ref")) else if (args.has("dx") || args.has("dy")) w / 2f to h / 2f
@@ -869,7 +1228,23 @@ class HandsRuntime(
                 }
                 service.swipe(SwipeSpec(points[0].coerceIn(0f, w - 1f), points[1].coerceIn(0f, h - 1f), points[2].coerceIn(0f, w - 1f), points[3].coerceIn(0f, h - 1f), 350))
             }
-            "device.type" -> service.type(args.getString("text").also { require(it.length <= 16000) })
+            "device.type" -> {
+                val text = args.optString("text", "")
+                val submit = args.optBoolean("submit", false)
+                val ref = args.optString("ref")
+                if (ref.isNotBlank()) {
+                    if (!service.click(node(ref))) return error("action_failed", "Android did not focus the referenced input")
+                    Thread.sleep(60L)
+                }
+                val typed = if (text.isNotEmpty()) {
+                    require(text.length <= 16000)
+                    service.type(text)
+                } else true
+                if (typed && submit) {
+                    Thread.sleep(60L)
+                    service.submitFocused()
+                } else typed
+            }
             "device.press" -> service.press(args.getString("key"))
             "device.open_app" -> service.openApp(targetPkg.also { require(it.matches(Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+"))) })
             else -> false
@@ -894,10 +1269,24 @@ class HandsRuntime(
             "device.media.control" -> JSONObject(DirectToolbox.mediaControl(context, args.getString("session_id"), args.getString("action"), args.long("position_ms")))
             "device.clipboard.set" -> JSONObject().put("written", DirectToolbox.clipboardSet(context, args.getString("text")))
             "device.clipboard.get" -> when (val clip = DirectToolbox.clipboardGet(context)) {
-                is DirectToolbox.ClipRead.Text -> JSONObject().put("text", clip.text)
-                is DirectToolbox.ClipRead.Empty -> JSONObject().put("text", "")
+                is DirectToolbox.ClipRead.Text -> JSONObject().put("text", clip.text).put("source", "direct")
+                is DirectToolbox.ClipRead.Empty -> JSONObject().put("text", "").put("source", "direct")
                 is DirectToolbox.ClipRead.NotText -> return error("clipboard_not_text", "The clipboard does not contain text")
-                is DirectToolbox.ClipRead.Blocked -> return error("clipboard_read_blocked", "Android does not permit this background clipboard read")
+                is DirectToolbox.ClipRead.Blocked -> {
+                    val shizukuClip = if (shizuku.status.value.bound) {
+                        runCatching { shizuku.execute("device.clipboard.get", args, 0) }
+                            .getOrNull()
+                            ?.takeIf { it.optBoolean("ok") }
+                            ?.optJSONObject("result")
+                    } else null
+                    shizukuClip ?: ClipboardOverlayProbe.tryRead(context)?.let { overlay ->
+                        JSONObject()
+                            .put("text", overlay.text)
+                            .put("has_text", overlay.hasText)
+                            .put("has_clip", overlay.hasClip)
+                            .put("source", "overlay_probe")
+                    } ?: return error("clipboard_read_blocked", "Android blocked background clipboard read; connect Shizuku or grant Display over other apps")
+                }
             }
             "device.notifications.nls" -> JSONObject(DirectToolbox.nlsStatus(context))
             "device.display.brightness.get" -> JSONObject(DisplayToolbox.brightnessGet(context))
@@ -951,10 +1340,15 @@ class HandsRuntime(
     }
 
     private fun failure(t: Exception): JSONObject {
+        val rawMsg = t.message
+        if (rawMsg?.startsWith("permission_missing:") == true) {
+            val perm = rawMsg.removePrefix("permission_missing:")
+            return error("permission_missing", "Grant $perm in Hands -> Access to use this feature")
+        }
         val code = if (t is DeviceObservationException) t.code else when (t) {
             is SecurityException -> "permission_denied"
             is IllegalArgumentException -> if (t.message == "local_consent_required") "local_consent_required" else "bad_args"
-            else -> t.message?.takeIf { it.matches(Regex("[a-z_]{3,50}")) } ?: "action_failed"
+            else -> rawMsg?.takeIf { it.matches(Regex("[a-z_]{3,50}")) } ?: "action_failed"
         }
         val message = when (code) {
             "local_consent_required" -> "Use the screen and backend selected in Hands."
@@ -996,15 +1390,55 @@ class HandsRuntime(
         private val LOCAL_PERMISSION_REQUESTS = mapOf("device.files.enable" to "files",
             "device.notifications.nls.enable" to "notifications", "device.notifications.enable" to "notifications",
             "device.accessibility.enable" to "accessibility")
-        private val LOCAL_PERMISSION_PAGES = mapOf("accessibility" to "accessibility", "notification_listener" to "notifications",
+        internal val LOCAL_PERMISSION_PAGES = mapOf("accessibility" to "accessibility", "notification_listener" to "notifications",
             "dnd_access" to "dnd", "usage_access" to "usage", "write_settings" to "brightness",
             "app_details" to "app_settings", "battery_optimization" to "app_settings")
-        private val SCREEN_ACTIONS = setOf("device.snapshot", "device.screenshot", "device.click", "device.swipe", "device.scroll", "device.type", "device.press", "device.open_app", "device.apps")
+        private val SCREEN_ACTIONS = setOf(
+            "device.snapshot",
+            "device.screenshot",
+            "device.click",
+            "device.long_press",
+            "device.double_tap",
+            "device.pinch",
+            "device.swipe",
+            "device.scroll",
+            "device.type",
+            "device.press",
+            "device.open_app",
+            "device.apps",
+            "device.display.move_task",
+        ) + HandsUiMacros.ACTIONS
         private val PASSIVE_ACTIONS = setOf("device.display.brightness.get", "device.device.info", "device.audio.volume.get",
             "device.media.sessions", "device.media.now_playing", "device.notifications.nls", "device.power.battery", "device.battery",
             "device.power.state", "device.power.thermal", "device.thermal",
             "device.telemetry", "device.gates.get", "device.power.wake", "device.keyguard.dismiss", "device.shizuku.connect")
-        val CAPABILITIES = SCREEN_ACTIONS + HandsDeviceTools.ACTIONS + HandsNotifications.ACTIONS + HandsSecureSettingsTools.ACTIONS + setOf("device.secure_entry", "device.permissions", "device.status", "device.arm", "device.arm.renew", "device.disarm",
+        private val RECORDER_ACTIONS = setOf(
+            "device.recorder.status",
+            "device.recorder.transcripts.list",
+            "device.recorder.transcripts.search",
+            "device.recorder.transcripts.ack",
+            "device.recorder.control",
+            "device.recorder.call_sync",
+            "device.recorder.audio.pull",
+        )
+        private const val STAGED_APK_MAX_AGE_MS = 60L * 60 * 1000
+        /** Wire protocol of `/v1/status` and `/v1/commands`. Bump only for a change an older Companion cannot read. */
+        const val PROTOCOL_VERSION = 1
+        /** Oldest Companion build (its version code) this Hands works with. Companion shows "Update Companion" below it. */
+        const val MIN_COMPANION_VERSION_CODE = 1
+        /** Not advertised to agents: it ends the calling client's own credential (Companion uses it on Disconnect). */
+        const val REVOKE_SELF = "device.client.revoke_self"
+        val CAPABILITIES = SCREEN_ACTIONS +
+            HandsDeviceTools.ACTIONS +
+            HandsNotifications.ACTIONS +
+            RECORDER_ACTIONS +
+            HandsSecureSettingsTools.ACTIONS +
+            HandsConnectivityTools.ACTIONS +
+            HandsPimTelephonyTools.ACTIONS +
+            HandsPackageIntentTools.ACTIONS +
+            HandsCameraOcrTools.ACTIONS +
+            HandsEventEngine.ACTIONS +
+            setOf("device.secure_entry", "device.permissions", "device.status", "device.arm", "device.arm.renew", "device.disarm",
             "device.agent_screen.start", "device.agent_screen.status", "device.agent_screen.stop", "device.device.info",
             "device.audio.volume.get", "device.audio.volume.set", "device.audio.ringer", "device.media.sessions",
             "device.media.now_playing", "device.media.control", "device.clipboard.get", "device.clipboard.set",

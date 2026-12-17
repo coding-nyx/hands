@@ -82,7 +82,8 @@ class RemotePairing(
 
             val label = clientName(body) ?: return failure("bad_args", "Use a client_name of 1 to 80 characters without control characters.")
             if (!safeText(peerAddress, 128) || peerAddress.isBlank()) return failure("bad_args", "The connection has no valid peer address.")
-            val submitted = body.opt("code") as? String
+            // The phone shows the code as "1234 5678"; accept it typed with or without separators.
+            val submitted = (body.opt("code") as? String)?.filterNot { it.isWhitespace() || it == '-' }
             val matches = submitted != null && CODE_FORMAT.matches(submitted) &&
                 MessageDigest.isEqual(expectedCode, submitted.toByteArray(Charsets.US_ASCII))
             if (!matches) {

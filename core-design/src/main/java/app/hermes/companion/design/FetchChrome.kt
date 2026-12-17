@@ -37,6 +37,10 @@ import androidx.compose.ui.unit.dp
 /** Blinking 7×13 signal block — same cursor the transcript uses while streaming. */
 @Composable
 fun SignalCursor(modifier: Modifier = Modifier, active: Boolean = true) {
+    if (LocalCompanionTokens.current.loadingIndicator != LoadingIndicator.SIGNAL) {
+        if (active) androidx.compose.material3.CircularProgressIndicator(modifier.size(18.dp), color = CompanionColor.TextDim, strokeWidth = 1.5.dp)
+        return
+    }
     if (!LocalCompanionMotion.current || !active) {
         Box(modifier.width(7.dp).height(13.dp).background(CompanionColor.Signal))
         return
@@ -111,6 +115,7 @@ fun WalkingEllipsis(color: Color = CompanionColor.Signal, modifier: Modifier = M
 /** Hairline with a signal sliver that travels the void — in-flight fetch cue. */
 @Composable
 fun Scanline(modifier: Modifier = Modifier, active: Boolean = true) {
+    if (LocalCompanionTokens.current.brandSignature != BrandSignature.SIGNAL) return
     if (!active || !LocalCompanionMotion.current) {
         Hairline(modifier)
         return
@@ -188,6 +193,9 @@ fun FetchPane(
     scanning: Boolean = false,
     retryLabel: String? = null,
     onRetry: (() -> Unit)? = null,
+    /** A primary next step for an empty state (for example "New chat"). Never used for failures. */
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
 ) {
     // Caller modifier first (weight + its own testTag); `fetch.pane` is the fallback tag.
     Column(
@@ -208,8 +216,8 @@ fun FetchPane(
             text = label,
             style = CompanionType.Body.copy(
                 color = when {
-                    scanning -> CompanionColor.Signal
-                    onRetry != null -> CompanionColor.Warn
+                    scanning -> CompanionColor.TextDim
+                    onRetry != null -> CompanionColor.Danger
                     else -> CompanionColor.TextMute
                 },
             ),
@@ -225,8 +233,11 @@ fun FetchPane(
         }
         if (onRetry != null && !retryLabel.isNullOrBlank()) {
             Spacer(Modifier.height(CompanionSpace.Lg))
-            ActionButton(retryLabel.lowercase().replaceFirstChar(Char::titlecase), onRetry,
-                modifier = Modifier.testTag("fetch.retry"))
+            ActionButton(retryLabel, onRetry, modifier = Modifier.testTag("fetch.retry"))
+        }
+        if (onAction != null && !actionLabel.isNullOrBlank()) {
+            Spacer(Modifier.height(CompanionSpace.Lg))
+            ActionButton(actionLabel, onAction, kind = ActionKind.PRIMARY, modifier = Modifier.testTag("fetch.action"))
         }
     }
 }
@@ -279,7 +290,7 @@ fun FetchSkeleton(
 private fun FetchChromePreview() {
     CompanionTheme {
         Column(Modifier.background(CompanionColor.Void)) {
-            FetchRow(label = "LOADING THREADS")
+            FetchRow(label = "Loading conversations…")
             FetchSkeleton(lines = 3)
         }
     }

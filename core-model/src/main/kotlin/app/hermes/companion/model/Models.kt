@@ -6,6 +6,35 @@ import kotlinx.serialization.Serializable
 
 enum class SpeechBackend { HOST, SYSTEM }
 
+/**
+ * Who turns the caller's speech into text while [SpeechBackend.HOST] is the voice. Hermes speaks
+ * the replies either way. A missing, unknown or old stored value means [PHONE], so installs that
+ * saved only a backend move to on-device transcription without a stored choice of their own.
+ */
+enum class TranscriptionSource {
+    PHONE, HOST;
+
+    companion object {
+        fun parse(raw: String?): TranscriptionSource = entries.firstOrNull { it.name == raw } ?: PHONE
+    }
+}
+
+/** The three choices on the Speech settings page, and how each maps onto the two stored settings. */
+enum class SpeechChoice(val backend: SpeechBackend, val source: TranscriptionSource) {
+    PHONE(SpeechBackend.HOST, TranscriptionSource.PHONE),
+    HOST(SpeechBackend.HOST, TranscriptionSource.HOST),
+    SYSTEM(SpeechBackend.SYSTEM, TranscriptionSource.PHONE);
+
+    companion object {
+        /** The source is ignored for Android voice: it does its own recognition. */
+        fun of(backend: SpeechBackend, source: TranscriptionSource): SpeechChoice = when {
+            backend == SpeechBackend.SYSTEM -> SYSTEM
+            source == TranscriptionSource.HOST -> HOST
+            else -> PHONE
+        }
+    }
+}
+
 @Serializable
 data class GatewayRef(
     val id: String,
@@ -59,6 +88,9 @@ data class SessionRef(
     /** Host `archived` flag. Hidden from the rail unless the operator turns ARCHIVED on. */
     val archived: Boolean = false,
     val pinned: Boolean = false,
+    /** Last-message summary, when supplied by the host. */
+    val preview: String = "",
+    val unreadCount: Int = 0,
 )
 
 enum class MessageRole { USER, ASSISTANT, TOOL }
@@ -332,6 +364,18 @@ data class SnapshotNode(
     val text: String = "",
     val clickable: Boolean = false,
     val bounds: List<Int> = emptyList(),
+    val resourceId: String = "",
+    val contentDesc: String = "",
+    val hint: String = "",
+    val checked: Boolean = false,
+    val checkable: Boolean = false,
+    val selected: Boolean = false,
+    val enabled: Boolean = true,
+    val focused: Boolean = false,
+    val scrollable: Boolean = false,
+    val editable: Boolean = false,
+    val longClickable: Boolean = false,
+    val password: Boolean = false,
 )
 
 @Serializable
@@ -483,7 +527,19 @@ data class HermesUpdateStatus(
     @SerialName("can_apply") val canApply: Boolean = false,
     val behind: Int = 0,
     val summary: String = "",
-    @SerialName("update_command") val updateCommand: String = "hermes update",
+    /** Verbatim from the host: blank when there is nothing to run, and sometimes words (a steward's name) rather than a command. */
+    @SerialName("update_command") val updateCommand: String = "",
+    /** `git`, `docker`, `apt`, `nix`, `managed-runtime`, `desktop-app`... Blank on hosts that do not say. */
+    @SerialName("install_method") val installMethod: String = "",
+    /** The host's own guidance for installs it cannot update in place. */
+    val message: String = "",
+    val commits: List<UpdateCommit> = emptyList(),
+    /** The host answered but could not run its check (`behind: null`). */
+    val couldNotCheck: Boolean = false,
+    /** Updating moves Hermes back to this release (`rollback_to`). Blank for a normal update. */
+    val rollbackTo: String = "",
+    /** The host is holding the update back (`held`). */
+    val held: Boolean = false,
 )
 
 @Serializable

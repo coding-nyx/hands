@@ -13,9 +13,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
-import app.hermes.companion.device.DirectToolbox
-import app.hermes.companion.device.CompanionAccessibilityService
 import app.hermes.companion.device.AccessibilitySettingsToggle
+import app.hermes.companion.device.BatteryBackgroundPolicy
+import app.hermes.companion.device.CompanionAccessibilityService
+import app.hermes.companion.device.DirectToolbox
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -44,26 +45,29 @@ object MobilePermissions {
         val usage = ops.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, android.os.Process.myUid(), context.packageName) == AppOpsManager.MODE_ALLOWED
         val nls = DirectToolbox.nlsStatus(context)["nls_bound"] == true
         return listOf(
-            HandsPermission("sms_read", "Read SMS", "Read message history only during an approved armed session.", granted(Manifest.permission.READ_SMS)),
-            HandsPermission("sms_send", "Send SMS", "Allow an armed agent to send messages. Sending is separate from reading.", granted(Manifest.permission.SEND_SMS)),
-            HandsPermission("contacts", "Contacts", "Search names and phone numbers.", granted(Manifest.permission.READ_CONTACTS)),
-            HandsPermission("call_log", "Call history", "Read recent call records.", granted(Manifest.permission.READ_CALL_LOG)),
-            HandsPermission("calls", "Place calls", "Dial directly; opening the dialer needs no grant.", granted(Manifest.permission.CALL_PHONE)),
-            HandsPermission("calendar", "Read calendar", "Read events; adding an event opens your calendar app.", granted(Manifest.permission.READ_CALENDAR)),
-            HandsPermission("location", "Last known location", "Read an existing location fix; never starts location tracking.", granted(Manifest.permission.ACCESS_COARSE_LOCATION)),
-            HandsPermission("files", "Shared files", "Manage shared internal and removable storage. App-private and protected paths remain blocked.", Environment.isExternalStorageManager(), true),
-            HandsPermission("notifications", "Notification access", "Read and act only on apps you explicitly select in Alerts.", nls, true),
-            HandsPermission("usage", "App usage", "Read recent app usage statistics.", usage, true),
-            HandsPermission("dnd", "Do Not Disturb", "Read and change notification interruption mode.", context.getSystemService(NotificationManager::class.java).isNotificationPolicyAccessGranted, true),
-            HandsPermission("brightness", "Modify system settings", "Allow brightness changes.", Settings.System.canWrite(context), true),
-            HandsPermission("overlay", "Floating screen permission", "Keep the visible Stop control and separate agent preview available.", Settings.canDrawOverlays(context), true),
-            HandsPermission("accessibility", "Accessibility", "Optional phone-screen engine. Shizuku can work without it.",
+            HandsPermission("sms_read", "Read SMS", "Message history while in control", granted(Manifest.permission.READ_SMS)),
+            HandsPermission("sms_send", "Send SMS", "Send messages you ask for", granted(Manifest.permission.SEND_SMS)),
+            HandsPermission("contacts", "Contacts", "Names and phone numbers", granted(Manifest.permission.READ_CONTACTS)),
+            HandsPermission("call_log", "Call history", "Recent calls, not audio", granted(Manifest.permission.READ_CALL_LOG)),
+            HandsPermission("calls", "Place calls", "Dial a number directly", granted(Manifest.permission.CALL_PHONE)),
+            HandsPermission("calendar", "Calendar", "Read events. Adding one opens your calendar.", granted(Manifest.permission.READ_CALENDAR)),
+            HandsPermission("location", "Location", "Last known location. Never tracks you.", granted(Manifest.permission.ACCESS_COARSE_LOCATION)),
+            HandsPermission("files", "Shared files", "Shared storage. Private app files stay blocked.", Environment.isExternalStorageManager(), true),
+            HandsPermission("notifications", "Notification access", "Only apps you choose in Alerts", nls, true),
+            HandsPermission("usage", "App usage", "Which apps you used recently", usage, true),
+            HandsPermission("dnd", "Do Not Disturb", "Turn interruptions on or off", context.getSystemService(NotificationManager::class.java).isNotificationPolicyAccessGranted, true),
+            HandsPermission("brightness", "System settings", "Change screen brightness", Settings.System.canWrite(context), true),
+            HandsPermission("overlay", "Floating preview", "Keeps the Stop button and agent screen visible", Settings.canDrawOverlays(context), true),
+            HandsPermission("accessibility", "Accessibility", "Lets agents use your screen. Optional with Shizuku.",
                 app.hermes.companion.device.CompanionAccessibilityService.listed(context) == true &&
                     !app.hermes.companion.device.CompanionAccessibilityService.explicitlyOff(context), true),
-            HandsPermission("secure_settings", "Secure settings access", "Allows an armed agent to manage supported settings after you grant access using ADB.",
+            HandsPermission("secure_settings", "Secure settings", "Change supported settings while in control",
                 granted(Manifest.permission.WRITE_SECURE_SETTINGS), true),
-            HandsPermission("service_notifications", "Hands notifications", "Keep the foreground-service status and Stop actions visible.",
+            HandsPermission("service_notifications", "Hands notifications", "Keeps status and Stop in your notifications",
                 context.getSystemService(NotificationManager::class.java).areNotificationsEnabled(), true),
+            HandsPermission("battery_unrestricted", "Unrestricted battery",
+                "Stops battery saver from closing Hands",
+                BatteryBackgroundPolicy.status(context).ignoringBatteryOptimizations, true),
         )
     }
     fun json(context: Context) = JSONObject().also { out -> states(context).forEach { out.put(it.id, it.granted) } }
@@ -82,6 +86,7 @@ object MobilePermissions {
         "accessibility" -> Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
         "overlay" -> Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
         "service_notifications" -> Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        "battery_unrestricted" -> BatteryBackgroundPolicy.requestIntent(context)
         else -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
     }
 }

@@ -113,7 +113,90 @@ object DeviceLanePolicy {
         "device.power.wake",
         "device.keyguard.dismiss",
         "device.shizuku.connect",
+        // Everything else Hands offers (see hands-mcp/tool_catalog.json). DeviceCapabilityParityTest keeps this
+        // list, the host plugin allowlist and the Hands tool catalog in step; add an action here when Hands gains one.
+        // Screen-driving gestures and macros (they need accessibility):
+        "device.display.move_task",
+        "device.double_tap",
+        "device.long_press",
+        "device.ocr_snapshot",
+        "device.pinch",
+        "device.ui.batch",
+        "device.ui.scroll_until",
+        "device.ui.wait_for",
+        // Direct APIs (no accessibility needed; arming still required, see L0_NO_A11Y):
+        "device.audio.route",
+        "device.bluetooth.devices",
+        "device.bluetooth.set",
+        "device.bluetooth.status",
+        "device.calendar.create",
+        "device.calendar.delete",
+        "device.calendar.update",
+        "device.calls.control",
+        "device.calls.state",
+        "device.camera.capture",
+        "device.camera.scan_qr",
+        "device.contacts.create",
+        "device.contacts.delete",
+        "device.contacts.update",
+        "device.events.list",
+        "device.events.poll",
+        "device.events.subscribe",
+        "device.events.unsubscribe",
+        "device.haptics.vibrate",
+        "device.intent.launch",
+        "device.location.current",
+        "device.mediastore.recent",
+        "device.network.control",
+        "device.open_uri",
+        "device.packages.inspect",
+        "device.packages.manage",
+        "device.recorder.audio.pull",
+        "device.recorder.call_sync",
+        "device.recorder.control",
+        "device.recorder.status",
+        "device.recorder.transcripts.ack",
+        "device.recorder.transcripts.list",
+        "device.recorder.transcripts.search",
+        "device.scheduler.cancel",
+        "device.scheduler.list",
+        "device.scheduler.set",
+        "device.sensors.list",
+        "device.sensors.read",
+        "device.webhooks.delete",
+        "device.webhooks.list",
+        "device.webhooks.set",
+        "device.webhooks.test",
+        "device.wifi.scan",
+        "device.wifi.set",
+        "device.wifi.status",
     )
+
+    /**
+     * Actions that only take control or reach away from the agent. They stay allowed when Companion and Hands
+     * disagree on protocol version, so a mismatch can never leave someone unable to stop things.
+     * Everything else (arming, renewing, driving, reading) is blocked on a mismatch.
+     */
+    private val REDUCING_ACTIONS: Set<String> = setOf(
+        "device.disarm",
+        "device.agent_screen.stop",
+        "device.accessibility.disable",
+        "device.voice.stop",
+        "device.webhooks.delete",
+        "device.scheduler.cancel",
+        "device.events.unsubscribe",
+        // Turning the stream off (the catalog only allows enabled=false).
+        "device.notifications.stream.set",
+    )
+
+    /** [argument] returns the string form of a command argument, or null if absent. */
+    fun reducesControl(action: String, argument: (String) -> String?): Boolean = when (action) {
+        in REDUCING_ACTIONS -> true
+        "device.display.keep_awake" -> argument("action") == "set" && argument("enabled") == "false"
+        "device.recorder.control" -> argument("action") in setOf("stop", "pause")
+        "device.secure_entry" -> argument("action") == "cancel"
+        else -> false
+    }
 
     /**
      * L0 actions skip the a11y-bound gate and the protected-package gate. They are
@@ -195,6 +278,52 @@ object DeviceLanePolicy {
         "device.power.wake",
         "device.keyguard.dismiss",
         "device.shizuku.connect",
+        // Direct Hands APIs added with the full catalog. Not passive: each needs arming.
+        "device.audio.route",
+        "device.bluetooth.devices",
+        "device.bluetooth.set",
+        "device.bluetooth.status",
+        "device.calendar.create",
+        "device.calendar.delete",
+        "device.calendar.update",
+        "device.calls.control",
+        "device.calls.state",
+        "device.camera.capture",
+        "device.camera.scan_qr",
+        "device.contacts.create",
+        "device.contacts.delete",
+        "device.contacts.update",
+        "device.events.list",
+        "device.events.poll",
+        "device.events.subscribe",
+        "device.events.unsubscribe",
+        "device.haptics.vibrate",
+        "device.intent.launch",
+        "device.location.current",
+        "device.mediastore.recent",
+        "device.network.control",
+        "device.open_uri",
+        "device.packages.inspect",
+        "device.packages.manage",
+        "device.recorder.audio.pull",
+        "device.recorder.call_sync",
+        "device.recorder.control",
+        "device.recorder.status",
+        "device.recorder.transcripts.ack",
+        "device.recorder.transcripts.list",
+        "device.recorder.transcripts.search",
+        "device.scheduler.cancel",
+        "device.scheduler.list",
+        "device.scheduler.set",
+        "device.sensors.list",
+        "device.sensors.read",
+        "device.webhooks.delete",
+        "device.webhooks.list",
+        "device.webhooks.set",
+        "device.webhooks.test",
+        "device.wifi.scan",
+        "device.wifi.set",
+        "device.wifi.status",
     )
 
     /**

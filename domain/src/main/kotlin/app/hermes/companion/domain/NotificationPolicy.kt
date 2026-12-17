@@ -82,14 +82,14 @@ object NotificationPolicy {
      * run is already on a silent channel and needs no shouting.
      */
     fun pill(type: String): String? = when (type) {
-        "approval.request" -> "APPROVAL"
-        "room.approval" -> "APPROVAL · ROOM"
-        "room.mention" -> "MENTION"
-        "clarify" -> "QUESTION"
-        "error" -> "ERROR"
-        "room.quiet", "room.paused" -> "ROOM"
+        "approval.request" -> "Approval"
+        "room.approval" -> "Room approval"
+        "room.mention" -> "Mention"
+        "clarify" -> "Question"
+        "error" -> "Error"
+        "room.quiet", "room.paused" -> "Room"
         else -> when {
-            type.startsWith("cron.") -> "CRON"
+            type.startsWith("cron.") -> "Schedule"
             else -> null
         }
     }

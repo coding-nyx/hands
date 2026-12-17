@@ -160,3 +160,20 @@ class OutboxCancelledTurnTest {
         )
     }
 }
+
+class OutboxDeliveryStateTest {
+    @Test
+    fun retriesAreBoundedAndPermanentFailuresAreNotRetried() {
+        assertTrue(OutboxPolicy.shouldRetry(SendFate.OFFLINE, 1))
+        assertTrue(OutboxPolicy.shouldRetry(SendFate.BUSY, 4))
+        assertFalse(OutboxPolicy.shouldRetry(SendFate.OFFLINE, 5))
+        assertFalse(OutboxPolicy.shouldRetry(SendFate.FAILED, 1))
+        assertEquals("Host unavailable · message pending (retry 2/5)", OutboxPolicy.pendingMessage(2))
+    }
+
+    @Test
+    fun failedTextOnlyReplacesAnEmptyComposer() {
+        assertEquals("try again", OutboxPolicy.restoreDraft("", "try again"))
+        assertEquals("new work", OutboxPolicy.restoreDraft("new work", "try again"))
+    }
+}

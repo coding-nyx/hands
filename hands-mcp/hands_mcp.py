@@ -208,8 +208,10 @@ def prepare_arguments(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
             raise BridgeError("invalid_arguments", "Use one swipe target form")
     if name == "mobile_scroll" and ("ref" in args) != ("snapshot_id" in args):
         raise BridgeError("invalid_arguments", "Reference scroll requires ref and snapshot_id")
-    for field in ("ref", "from_ref", "to_ref"):
-        if field in args:
+    if name in ("mobile_long_press", "mobile_double_tap", "mobile_type") and ("ref" in args) != ("snapshot_id" in args):
+        raise BridgeError("invalid_arguments", f"{name} requires both ref and snapshot_id when targeting a ref")
+    for field in ("ref", "from_ref", "to_ref", "container_ref"):
+        if field in args and isinstance(args[field], str):
             args[field] = args[field].removeprefix("@")
     if name == "mobile_audio_volume_set" and ("level" in args) == ("step" in args):
         raise BridgeError("invalid_arguments", "Supply exactly one of level or step")
@@ -795,6 +797,45 @@ class HandsClient:
             result = released
         return first_error or result
 
+    def stream_events(self, callback, *, types=None, stop_event=None, reconnect_delay: float = 2.0):
+        """Subscribe to Hands GET /v1/events SSE stream and invoke callback(event_dict) for each event."""
+        query = f"?types={urllib.parse.quote(','.join(types))}" if types else ""
+        url = self.endpoint + "/v1/events" + query
+        while not self._closed and (stop_event is None or not stop_event.is_set()):
+            req = urllib.request.Request(
+                url,
+                headers={"Authorization": "Bearer " + self._token, "Accept": "text/event-stream"},
+                method="GET",
+            )
+            try:
+                with self.opener.open(req, timeout=45.0) as resp:
+                    ev_type = None
+                    data_lines: list[str] = []
+                    for raw_line in resp:
+                        if self._closed or (stop_event is not None and stop_event.is_set()):
+                            break
+                        line = raw_line.decode("utf-8", errors="replace").rstrip("\r\n")
+                        if not line:
+                            if data_lines:
+                                payload_str = "\n".join(data_lines)
+                                if ev_type and ev_type != "ready":
+                                    try:
+                                        callback(json.loads(payload_str))
+                                    except (ValueError, json.JSONDecodeError):
+                                        pass
+                            ev_type = None
+                            data_lines = []
+                        elif line.startswith(":"):
+                            continue
+                        elif line.startswith("event:"):
+                            ev_type = line[6:].strip()
+                        elif line.startswith("data:"):
+                            data_lines.append(line[5:].lstrip())
+            except Exception:
+                if self._closed or (stop_event is not None and stop_event.is_set()):
+                    break
+                time.sleep(reconnect_delay)
+
     def close(self):
         with self._lock:
             if self._closed:
@@ -875,7 +916,7 @@ def validate_png(png: bytes) -> tuple[int, int]:
     raise ValueError("PNG ending is missing")
 
 
-def tool_result(result: dict[str, Any], screenshot=False) -> dict[str, Any]:
+def tool_result(result: dict[str, Any], screenshot=False, camera_photo=False) -> dict[str, Any]:
     content: list[dict[str, Any]] = []
     if screenshot and result.get("ok") is True:
         capture = result.get("result", {})
@@ -894,6 +935,12 @@ def tool_result(result: dict[str, Any], screenshot=False) -> dict[str, Any]:
         content.append({"type": "image", "data": data, "mimeType": "image/png"})
         # Do not duplicate the base64 pixels in model-readable text/structured metadata.
         result = {**result, "result": {key: value for key, value in capture.items() if key != "png_b64"}}
+    elif camera_photo and result.get("ok") is True:
+        capture = result.get("result", {})
+        data = capture.get("jpg_b64")
+        if isinstance(data, str) and data:
+            content.append({"type": "image", "data": data, "mimeType": capture.get("mime", "image/jpeg")})
+            result = {**result, "result": {key: value for key, value in capture.items() if key != "jpg_b64"}}
     content.insert(0, {"type": "text", "text": json.dumps(result, ensure_ascii=False, separators=(",", ":"))})
     return {"content": content, "structuredContent": result, "isError": result.get("ok") is not True}
 
@@ -954,7 +1001,11 @@ class McpServer:
             if not isinstance(name, str) or name not in TOOLS_BY_NAME:
                 return self.error(request_id, -32602, "Unknown tool")
             try:
-                result = tool_result(self.client.call(name, params.get("arguments", {})), name == "mobile_screenshot")
+                result = tool_result(
+                    self.client.call(name, params.get("arguments", {})),
+                    screenshot=(name == "mobile_screenshot"),
+                    camera_photo=(name == "mobile_camera_capture"),
+                )
             except BridgeError as exc:
                 result = tool_result(exc.envelope())
         else:

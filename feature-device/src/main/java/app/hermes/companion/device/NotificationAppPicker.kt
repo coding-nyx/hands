@@ -66,7 +66,7 @@ fun NotificationAppPicker(selected: Set<String>, onSelect: (String, Boolean) -> 
 internal fun NotificationAppGrid(apps: List<NotificationApp>, selected: Set<String>, onSelect: (String, Boolean) -> Unit, loaded: Boolean = true) {
     var query by rememberSaveable { mutableStateOf("") }
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text("${selected.size} ${if (selected.size == 1) "app" else "apps"} selected", style = CompanionType.RowTitle, modifier = Modifier.testTag("device.stream.apps.count"))
+        Text(when (selected.size) { 0 -> "No apps selected"; 1 -> "1 app selected"; else -> "${selected.size} apps selected" }, style = CompanionType.RowTitle, modifier = Modifier.testTag("device.stream.apps.count"))
         Text("Only selected apps are observed. Protected apps and the built-in echo exclusions still take priority. Removing an app discards its pending notifications.", style = CompanionType.Caption)
         SearchField(query, { query = it }, placeholder = "Search apps", modifier = Modifier.testTag("device.stream.apps.search"))
         val filtered = filterNotificationApps(apps, query)

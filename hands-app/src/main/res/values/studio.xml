@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="studio_background">#FAFAF9</color>
+    <color name="studio_ink">#161514</color>
+    <color name="studio_text">#161514</color>
+    <color name="studio_surface_muted">#F2F2F0</color>
+    <bool name="studio_light_bars">true</bool>
+    <!-- Platform widgets (the private-entry EditText) follow the light palette. -->
+    <style name="Theme.HermesHands.Base" parent="android:Theme.Material.Light.NoActionBar" />
+</resources>

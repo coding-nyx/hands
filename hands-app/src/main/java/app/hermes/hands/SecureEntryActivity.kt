@@ -56,7 +56,11 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import app.hermes.companion.design.ActionButton
 import app.hermes.companion.design.ActionKind
+import app.hermes.companion.design.CompanionColor
 import app.hermes.companion.design.CompanionSpace
+import app.hermes.companion.design.CompanionType
+import app.hermes.companion.design.LocalCompanionTokens
+import app.hermes.companion.design.PageToolbar
 import app.hermes.companion.design.PreferenceToggle
 import app.hermes.hands.ui.*
 
@@ -69,7 +73,7 @@ class SecureEntryActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         window.setHideOverlayWindows(true)
         if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false)
-        window.setBackgroundDrawable(ColorDrawable(DarkHandsColors.background.toArgb()))
+        window.setBackgroundDrawable(ColorDrawable(getColor(R.color.studio_background)))
         enableEdgeToEdge()
         val controller = (application as HandsApplication).runtime.secureEntry
         onBackPressedDispatcher.addCallback(this) {
@@ -199,25 +203,28 @@ internal fun SecureEntryScreen(
         hideKeyboard()
         if (!onSubmit(id, value)) inputError = "The field could not be filled. Remote access remains paused."
     }
-    Column(Modifier.fillMaxSize().background(HandsTheme.colors.background).systemBarsPadding().imePadding()
+    Column(Modifier.fillMaxSize().background(CompanionColor.Void).systemBarsPadding().imePadding()
         .testTag("privateEntry.surface")) {
-        PageToolbar("Private entry", if (privacyActive) "REMOTE ACCESS PAUSED" else "PHONE ONLY")
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(CompanionSpace.Lg),
+        PageToolbar("Private entry", if (privacyActive) "Remote access paused" else "Phone only")
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = CompanionSpace.Page, vertical = CompanionSpace.Md),
             verticalArrangement = Arrangement.spacedBy(CompanionSpace.Lg)) {
             if (pending) {
-                Text("Fill the selected field", style = HandsType.Title)
-                GroupSurface(padded = true) {
-                    Text("Target app", style = HandsType.Caption)
-                    Text(packageName.take(255), style = HandsType.Mono, modifier = Modifier.testTag("privateEntry.target"))
+                Text("Fill the selected field", style = CompanionType.TitleSmall)
+                InsetWell {
+                    Text("Target app", style = CompanionType.Caption)
+                    Text(packageName.take(255), style = CompanionType.Mono, modifier = Modifier.testTag("privateEntry.target"))
                     if (label.isNotBlank()) {
-                        Text("Agent request", style = HandsType.Caption, modifier = Modifier.padding(top = CompanionSpace.Sm))
+                        Text("Agent request", style = CompanionType.Caption, modifier = Modifier.padding(top = CompanionSpace.Sm))
                         // Plain text, never interpreted as markup or instructions.
-                        Text(label.filterNot { it.isISOControl() }.take(160), style = HandsType.Body,
+                        Text(label.filterNot { it.isISOControl() }.take(160), style = CompanionType.Body,
                             modifier = Modifier.testTag("privateEntry.label"))
                     }
                 }
-                Text("Enter the value on this phone. Only the fill status is returned to the agent.", style = HandsType.Body)
-                val shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
+                Text("Enter the value on this phone. Only the fill status is returned to the agent.", style = CompanionType.Body)
+                val tokens = LocalCompanionTokens.current
+                val shape = tokens.shapes.shape(tokens.shapes.small)
+                val textColor = tokens.colors.textPrimary.toArgb()
+                val hintColor = tokens.colors.textTertiary.toArgb()
                 key(requestId) {
                     AndroidView(factory = { ctx ->
                         PrivateValueEditText(ctx).apply {
@@ -236,8 +243,8 @@ internal fun SecureEntryScreen(
                             background = null
                             val inset = (12 * resources.displayMetrics.density).toInt()
                             setPadding(inset, inset, inset, inset)
-                            setTextColor(0xFFF5F5F7.toInt())
-                            setHintTextColor(0xFFA1A1A6.toInt())
+                            setTextColor(textColor)
+                            setHintTextColor(hintColor)
                             setOnEditorActionListener { _, action, _ ->
                                 if (action == EditorInfo.IME_ACTION_DONE) { submit(); true } else false
                             }
@@ -245,16 +252,16 @@ internal fun SecureEntryScreen(
                             onInputReady(this)
                         }
                     }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
-                        .background(Color(0x1FFFFFFF), shape)
-                        .border(1.dp, Color(0x24FFFFFF), shape).testTag("privateEntry.input"))
+                        .background(CompanionColor.VoidSurface, shape)
+                        .border(1.dp, CompanionColor.LineStrong, shape).testTag("privateEntry.input"))
                 }
-                inputError?.let { Text(it, style = HandsType.Caption, color = HandsTheme.colors.danger,
+                inputError?.let { Text(it, style = CompanionType.Caption, color = CompanionColor.Danger,
                     modifier = Modifier.testTag("privateEntry.error")) }
                 Text("Remote access stays paused after filling. Hide the value before ending private entry.",
-                    style = HandsType.Caption)
+                    style = CompanionType.Caption)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(CompanionSpace.Sm), verticalArrangement = Arrangement.spacedBy(CompanionSpace.Sm)) {
-                    ActionButton("FILL FIELD", ::submit, kind = ActionKind.PRIMARY, modifier = Modifier.testTag("privateEntry.fill"))
-                    ActionButton("CANCEL", { field.clear(); hideKeyboard(); requestId?.let(onCancel) },
+                    ActionButton("Fill field", ::submit, kind = ActionKind.PRIMARY, modifier = Modifier.testTag("privateEntry.fill"))
+                    ActionButton("Cancel", { field.clear(); hideKeyboard(); requestId?.let(onCancel) },
                         modifier = Modifier.testTag("privateEntry.cancel"))
                 }
             } else if (privacyActive) {
@@ -265,22 +272,22 @@ internal fun SecureEntryScreen(
                     "expired" -> "Private entry expired"
                     "recovered" -> "Private entry needs your review"
                     else -> "Remote access is paused"
-                }, style = HandsType.Title, modifier = Modifier.testTag("privateEntry.status"))
-                GroupSurface(padded = true) {
-                    Text("Use Home or Recents to finish in the target app. Hide sensitive values before returning here.", style = HandsType.Body)
+                }, style = CompanionType.TitleSmall, modifier = Modifier.testTag("privateEntry.status"))
+                InsetWell {
+                    Text("Use Home or Recents to finish in the target app. Hide sensitive values before returning here.", style = CompanionType.Body)
                     Text("Phone tools remain blocked until you end private entry. Hands will stay disarmed afterward.",
-                        style = HandsType.Caption, modifier = Modifier.padding(top = CompanionSpace.Sm))
+                        style = CompanionType.Caption, modifier = Modifier.padding(top = CompanionSpace.Sm))
                 }
                 PreferenceToggle("Sensitive values are no longer visible", acknowledged, { acknowledged = !acknowledged },
                     summary = "Check the target app before allowing remote access again.",
                     modifier = Modifier.testTag("privateEntry.acknowledge"))
-                ActionButton("END PRIVATE ENTRY", onRelease, enabled = acknowledged,
+                ActionButton("End private entry", onRelease, enabled = acknowledged,
                     kind = ActionKind.PRIMARY, modifier = Modifier.testTag("privateEntry.end"))
-                ActionButton("LEAVE ACCESS PAUSED", onLeave, modifier = Modifier.testTag("privateEntry.leave"))
+                ActionButton("Leave access paused", onLeave, modifier = Modifier.testTag("privateEntry.leave"))
             } else {
-                Text("No private entry is active", style = HandsType.Title)
-                Text("An agent can request a private field fill while Hands is armed. You enter the value here on this phone.", style = HandsType.Body)
-                ActionButton("CLOSE", onLeave, modifier = Modifier.testTag("privateEntry.close"))
+                Text("No private entry is active", style = CompanionType.TitleSmall)
+                Text("While an agent is in control it can ask you to fill a private field. You type the value here, on this phone.", style = CompanionType.Body)
+                ActionButton("Close", onLeave, modifier = Modifier.testTag("privateEntry.close"))
             }
         }
     }

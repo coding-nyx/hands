@@ -150,6 +150,13 @@ class HandsDeviceToolsTest {
         assertEquals("missing_args", execute("device.sms.send").getJSONObject("error").getString("code"))
     }
 
+    @Test fun uninstallRefusesGuardedSystemAppsToo() {
+        for (pkg in listOf("com.android.settings", "com.android.packageinstaller", "com.google.android.permissioncontroller", "protected.app.bank")) {
+            val reply = execute("device.apps.uninstall", JSONObject().put("package", pkg))
+            assertEquals(pkg, "protected_package", reply.getJSONObject("error").getString("code"))
+        }
+    }
+
     @Test fun secureGrantEnablesOnlyHandsAndClearsExplicitOffWithoutOpeningPhoneSettings() {
         val other = "org.reader/.ReaderService"
         android.provider.Settings.Secure.putString(app.contentResolver, android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, other)

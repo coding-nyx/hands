@@ -59,10 +59,10 @@ class NotificationPolicyTest {
 
     @Test
     fun pillsMarkWhatNeedsScanningAndNothingElse() {
-        assertEquals("APPROVAL", NotificationPolicy.pill("approval.request"))
-        assertEquals("QUESTION", NotificationPolicy.pill("clarify"))
-        assertEquals("ERROR", NotificationPolicy.pill("error"))
-        assertEquals("MENTION", NotificationPolicy.pill("room.mention"))
+        assertEquals("Approval", NotificationPolicy.pill("approval.request"))
+        assertEquals("Question", NotificationPolicy.pill("clarify"))
+        assertEquals("Error", NotificationPolicy.pill("error"))
+        assertEquals("Mention", NotificationPolicy.pill("room.mention"))
         // A finished run is already on a silent channel; a badge would be noise.
         assertNull(NotificationPolicy.pill("run.completed"))
     }
@@ -76,7 +76,7 @@ class NotificationPolicyTest {
 
     @Test
     fun titleCombinesBadgeAndSender() {
-        assertEquals("APPROVAL · knight · lab", NotificationPolicy.title("approval.request", "knight", "lab"))
+        assertEquals("Approval · knight · lab", NotificationPolicy.title("approval.request", "knight", "lab"))
         assertEquals("knight · lab", NotificationPolicy.title("run.completed", "knight", "lab"))
     }
 

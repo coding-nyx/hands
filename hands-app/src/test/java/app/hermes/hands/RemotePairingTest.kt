@@ -117,6 +117,25 @@ class RemotePairingTest {
         assertEquals(1, issued.size)
     }
 
+    @Test fun codeTypedAsDisplayedWithSpacesOrHyphensPairs() {
+        pairing.openWindow()
+        val code = pairing.state.value.code
+        val future = waiting(body(" ${code.take(4)} ${code.drop(4)} "))
+        pairing.approve()
+        assertTrue(future.get(1, TimeUnit.SECONDS).getBoolean("ok"))
+        assertEquals(1, issued.size)
+    }
+
+    @Test fun wrongCodeWithSeparatorsStillCountsAStrike() {
+        pairing.openWindow()
+        val wrong = wrongCode()
+        repeat(4) { assertEquals("invalid_pairing_code", error(pairing.request(body("${wrong.take(4)}-${wrong.drop(4)}"), "192.0.2.10"))) }
+        assertTrue("Four strikes keep the window open", pairing.state.value.open)
+        assertEquals("invalid_pairing_code", error(pairing.request(body("${wrong.take(4)} ${wrong.drop(4)}"), "192.0.2.10")))
+        assertFalse("The fifth spaced wrong code closes the window", pairing.state.value.open)
+        assertTrue(issued.isEmpty())
+    }
+
     @Test fun fiveWrongCodesCloseTheWindowAndDoNotIssue() {
         pairing.openWindow()
         val correct = pairing.state.value.code
