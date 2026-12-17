@@ -123,6 +123,7 @@ class HandsHostService : Service(), AgentScreenHost {
                 return START_NOT_STICKY
             }
             DISARM -> runtime.disarm()
+            STOP_STREAM -> runtime.stopStream()
             "hands.STOP_NOTIFICATIONS" -> runtime.notifications.close()
             else -> HandsAlwaysOn.setManuallyStopped(this, false)
         }
@@ -168,13 +169,27 @@ class HandsHostService : Service(), AgentScreenHost {
         val stop = PendingIntent.getService(this, 1, Intent(this, HandsHostService::class.java).setAction(DISARM), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val open = PendingIntent.getActivity(this, 2, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val stopSharing = PendingIntent.getService(this, 3, Intent(this, HandsHostService::class.java).setAction("hands.STOP_NOTIFICATIONS"), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val stopStream = PendingIntent.getService(this, 4, Intent(this, HandsHostService::class.java).setAction(STOP_STREAM), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val st = runtime.state.value
+        val title = when {
+            st.streaming -> "Hands · live video streaming"
+            st.armed -> "Hands · agent in control"
+            st.consent -> "Hands · ready"
+            else -> "Hands · on"
+        }
+        val text = when {
+            st.streaming -> "${st.client} · ${st.streamSummary ?: "live stream"}"
+            st.armed -> "${st.client} · ${if (st.target == "agent") "separate screen" else "your screen"}"
+            st.consent -> "Waiting for an agent · tap Stop control to end"
+            runtime.notifications.state.value.enabled -> "Notification sharing on · tap Stop sharing to pause"
+            runtime.remoteAccess.value.enabled -> "Ready for an agent · remote access on"
+            else -> "Ready for an agent on this phone"
+        }
         return NotificationCompat.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_hands)
-            .setContentTitle(if (st.armed) "Hands · agent in control" else if (st.consent) "Hands · ready" else "Hands · on")
-            .setContentText(if (st.armed) "${st.client} · ${if (st.target == "agent") "separate screen" else "your screen"}" else if (st.consent) "Waiting for an agent · tap Stop control to end"
-                else if (runtime.notifications.state.value.enabled) "Notification sharing on · tap Stop sharing to pause"
-                else if (runtime.remoteAccess.value.enabled) "Ready for an agent · remote access on" else "Ready for an agent on this phone")
+            .setContentTitle(title)
+            .setContentText(text)
             .setOngoing(true).setContentIntent(open).addAction(0, "Stop control", stop)
+            .also { if (st.streaming) it.addAction(0, "Stop stream", stopStream) }
             .also { if (runtime.notifications.state.value.enabled) it.addAction(0, "Stop sharing", stopSharing) }.build()
     }
 
@@ -253,17 +268,26 @@ class HandsHostService : Service(), AgentScreenHost {
             val previewHeight = (previewWidth.toDouble() * screen.height / screen.width).toInt().coerceAtLeast(1)
             val shellWidth = maxOf(previewWidth, (112 * scale).toInt())
                 .coerceAtMost((metrics.widthPixels - (16 * scale).toInt()).coerceAtLeast(1))
+            val padPx = (6 * scale).toInt()
+            val radiusPx = 12f * scale
+            val strokePx = (1 * scale).toInt().coerceAtLeast(1)
             val root = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setBackgroundColor(getColor(R.color.studio_background))
-                setPadding(2, 2, 2, 2)
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                    cornerRadius = radiusPx
+                    setColor(getColor(R.color.studio_background))
+                    setStroke(strokePx, getColor(R.color.studio_card_border))
+                }
+                setPadding(padPx, padPx, padPx, padPx)
+                clipToOutline = true
                 contentDescription = "Independent agent screen"
             }
             screen.root = root
             val layout = WindowManager.LayoutParams(shellWidth, WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-                android.graphics.PixelFormat.OPAQUE).apply {
+                android.graphics.PixelFormat.TRANSLUCENT).apply {
                 gravity = Gravity.TOP or Gravity.END
                 x = (8 * scale).toInt()
                 y = (100 * scale).toInt().coerceAtMost((metrics.heightPixels - previewHeight - controlsHeight).coerceAtLeast(0))
@@ -287,13 +311,22 @@ class HandsHostService : Service(), AgentScreenHost {
             root.addView(title)
             val texture = TextureView(this)
             root.addView(texture, LinearLayout.LayoutParams(previewWidth, previewHeight).apply { gravity = Gravity.CENTER_HORIZONTAL })
-            val buttons = LinearLayout(this)
-            fun button(label: String, onClick: (Button) -> Unit) = Button(this).apply {
-                text = label; textSize = 11f; isAllCaps = false
-                setTextColor(getColor(R.color.studio_text)); setBackgroundColor(getColor(R.color.studio_surface_muted))
-                minWidth = (48 * scale).toInt(); minimumHeight = (48 * scale).toInt()
-                setPadding(2, 0, 2, 0); setOnClickListener { onClick(this) }
+            val buttons = LinearLayout(this).apply {
+                setPadding(0, (4 * scale).toInt(), 0, 0)
             }
+            fun button(label: String, danger: Boolean = false, onClick: (Button) -> Unit) = Button(this).apply {
+                text = label; textSize = 11f; isAllCaps = false
+                setTextColor(getColor(if (danger) R.color.studio_danger else R.color.studio_text))
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                    cornerRadius = 8f * scale
+                    setColor(getColor(R.color.studio_surface_muted))
+                }
+                minWidth = (48 * scale).toInt(); minimumHeight = (48 * scale).toInt()
+                setPadding((4 * scale).toInt(), 0, (4 * scale).toInt(), 0)
+                setOnClickListener { onClick(this) }
+            }
+            val btnGap = (4 * scale).toInt()
             buttons.addView(button("Hide") { toggle ->
                 screen.collapsed = !screen.collapsed
                 // Keep the Surface attached while the non-focusable window becomes a bubble.
@@ -303,8 +336,8 @@ class HandsHostService : Service(), AgentScreenHost {
                 title.text = if (screen.collapsed) "Agent" else "Agent screen · drag"
                 toggle.text = if (screen.collapsed) "Show" else "Hide"
                 runCatching { manager.updateViewLayout(root, layout) }
-            }, LinearLayout.LayoutParams(0, (48 * scale).toInt(), 1f))
-            buttons.addView(button("Stop") { runtime.disarm() }, LinearLayout.LayoutParams(0, (48 * scale).toInt(), 1f))
+            }, LinearLayout.LayoutParams(0, (48 * scale).toInt(), 1f).apply { marginEnd = btnGap })
+            buttons.addView(button("Stop", danger = true) { runtime.disarm() }, LinearLayout.LayoutParams(0, (48 * scale).toInt(), 1f))
             root.addView(buttons, 1)
             texture.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                 override fun onSurfaceTextureAvailable(buffer: SurfaceTexture, w: Int, h: Int) {
@@ -396,9 +429,14 @@ class HandsHostService : Service(), AgentScreenHost {
         else runtime.shizuku.cancelAsync()
     }
 
+    override fun dimensions(): Pair<Int, Int>? = synchronized(sessions) {
+        currentScreen?.takeIf { !it.closed.get() && it.displayId > 0 }?.let { it.width to it.height }
+    }
+
     companion object {
         const val STOP = "app.hermes.hands.STOP"
         const val DISARM = "app.hermes.hands.DISARM"
+        const val STOP_STREAM = "app.hermes.hands.STOP_STREAM"
         private const val CHANNEL = "hands.control"
         private const val ID = 4801
     }

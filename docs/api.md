@@ -46,6 +46,15 @@ Retrieves real-time status of the device, arm state, work screen target, battery
       "active": false,
       "display_id": -1
     },
+    "stream": {
+      "streaming": false,
+      "prepared": false,
+      "codec": "jpeg",
+      "fps": 5,
+      "max_edge": 768,
+      "display_generation": 1,
+      "stream_path": "/v1/stream"
+    },
     "shizuku": {
       "installed": true,
       "running": true,
@@ -80,6 +89,15 @@ Submits a command to Hands. Requires a top-level `controller_id` and action-spec
   "arguments": {}
 }
 ```
+
+---
+
+### `GET /v1/stream`
+Optional lease-bound, full-duplex binary video + fast-control stream over pinned TLS (`:8766`) or loopback (`:8765`).
+- **Query Parameters**: `lease_id` (required), `controller_id`, `codec` (`h264` | `jpeg`), `fps` (`1..30`), `max_edge` (`256..1920`), `bitrate_kbps` (`128..8000`), `jpeg_quality` (`30..95`), `composite_cursor` (`true` | `false`), `dedupe_static_frames` (`true` | `false`).
+- **Security**: Requires valid `Bearer` auth, rejects browser `Origin` headers (HTTP 403), requires an active screen-capable `ControlLease`, pauses immediately (`stream.paused`) on protected apps / `DevicePrivacy` / `FLAG_SECURE` windows, and closes immediately (`stream.closed`) if the lease or client token is revoked.
+- **Framing (`HLS1`)**: Starts with 4 ASCII bytes `HLS1`, followed by 30-byte big-endian packets (`>BBHHIqqI`: `type`, `flags`, `width`, `height`, `display_generation`, `frame_id`, `captured_at_ms`, `payload_length`) + `payload` (`type=1` H.264 Annex-B, `type=2` JPEG, `type=3` UTF-8 JSON event).
+- **Inbound Fast-Control**: Newline-delimited JSON commands (`input.tap`, `input.touch`, `input.swipe`, `input.scroll`, `input.type`, `input.press`, `stream.keyframe`, `stream.ping`) fenced by `display_generation`, `frame_captured_at_ms`, and operator quiet period (`input.ack` / `input.nack`).
 
 ---
 
@@ -154,6 +172,16 @@ Clicks a specific element reference from the latest snapshot or absolute $(x, y)
   - `ref` (*string*, e.g., `"e1"`): Element ref from the previous snapshot.
   - `snapshot_id` (*string*): Snapshot ID that provided the reference.
   - *OR* `x`, `y` (*integer* / *float*): Screen coordinates.
+
+#### `device.touch`
+Injects a stateful low-latency multi-display touch event (`down`, `move`, `up`, `cancel`) via Shizuku `DirectInputInjector`.
+- **Arguments**:
+  - `phase` (*string*, required): `"down"` | `"move"` | `"up"` | `"cancel"`.
+  - `x`, `y` (*number*, required unless `phase="cancel"`): Target display coordinates.
+
+#### `device.stream.status` / `device.stream.start` / `device.stream.stop`
+Queries, configures, or stops the optional `GET /v1/stream` live video encoder on the phone.
+- **`device.stream.start` Arguments**: `codec` (`"jpeg"` | `"h264"`), `fps` (`1..30`), `max_edge` (`256..1920`), `bitrate_kbps` (`128..8000`), `jpeg_quality` (`30..95`), `composite_cursor` (*boolean*), `dedupe_static_frames` (*boolean*).
 
 #### `device.swipe`
 Performs a swipe or drag gesture.

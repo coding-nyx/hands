@@ -103,6 +103,49 @@ class HandsClient(
     /** Whether this Companion currently holds any Hands control holder (a lease it issued and has not released). */
     suspend fun holdsControl(): Boolean = lock.withLock { leases.values.any { it.isNotEmpty() } }
 
+    /** Queries the live video stream status on Hands. */
+    suspend fun streamStatus(controllerId: String): HandsReply =
+        command("device.stream.status", "{}", controllerId)
+
+    /** Prepares a lease-bound live video stream session on Hands (`GET /v1/stream`). */
+    suspend fun streamStart(
+        controllerId: String,
+        codec: String = "jpeg",
+        maxEdge: Int = 768,
+        fps: Int = 5,
+        bitrateKbps: Int = 1500,
+        jpegQuality: Int = 72,
+        compositeCursor: Boolean = true,
+        dedupeStaticFrames: Boolean = true,
+    ): HandsReply {
+        val args = JSONObject()
+            .put("codec", codec)
+            .put("max_edge", maxEdge)
+            .put("fps", fps)
+            .put("bitrate_kbps", bitrateKbps)
+            .put("jpeg_quality", jpegQuality)
+            .put("composite_cursor", compositeCursor)
+            .put("dedupe_static_frames", dedupeStaticFrames)
+        return command("device.stream.start", args.toString(), controllerId)
+    }
+
+    /** Stops any active live video stream on Hands. */
+    suspend fun streamStop(controllerId: String): HandsReply =
+        command("device.stream.stop", "{}", controllerId)
+
+    /** Injects a stateful low-latency touch event (`down`, `move`, `up`, `cancel`). */
+    suspend fun touch(
+        controllerId: String,
+        phase: String,
+        x: Double? = null,
+        y: Double? = null,
+    ): HandsReply {
+        val args = JSONObject().put("phase", phase)
+        if (x != null) args.put("x", x)
+        if (y != null) args.put("y", y)
+        return command("device.touch", args.toString(), controllerId)
+    }
+
     suspend fun command(action: String, argumentsJson: String, controllerId: String): HandsReply {
         if (controllerId.isBlank()) return HandsReply(false, errorCode = "invalid_controller")
         val arguments = try { JSONObject(argumentsJson) } catch (_: Exception) {
@@ -466,7 +509,7 @@ class HandsClient(
         const val REVOKE_SELF = "device.client.revoke_self"
         private const val KEEP_AWAKE_OFF = """{"enabled":false,"available":false}"""
         private val PROTECTED_RULE = Regex("^[a-z_][a-z0-9_]*(\\.[a-z0-9_]+)+(\\.\\*)?$")
-        private val INVALIDATE_OBSERVATION = setOf("device.arm", "device.disarm", "device.click", "device.long_press", "device.double_tap", "device.pinch", "device.type", "device.swipe",
+        private val INVALIDATE_OBSERVATION = setOf("device.arm", "device.disarm", "device.click", "device.touch", "device.long_press", "device.double_tap", "device.pinch", "device.type", "device.swipe",
             "device.scroll", "device.press", "device.open_app", "device.screenshot", "device.agent_screen.start", "device.agent_screen.stop")
         fun controllerId(origin: String, profile: String): String = MessageDigest.getInstance("SHA-256")
             .digest((origin.trimEnd('/') + "\n" + profile).toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }

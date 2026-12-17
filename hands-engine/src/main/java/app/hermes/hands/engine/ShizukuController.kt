@@ -130,6 +130,11 @@ class ShizukuController(context: Context) : AutoCloseable {
 
     fun destroyAgentScreen() { workerOnly(); service?.destroyAgentScreen() }
 
+    fun captureDisplayToSurface(displayId: Int, surface: Surface, cursorX: Float = -1f, cursorY: Float = -1f): Int {
+        workerOnly()
+        return runCatching { requireService().captureDisplayToSurface(displayId, surface, cursorX, cursorY) }.getOrDefault(CAPTURE_FAILED)
+    }
+
     /** Kill an in-flight Android input process when the operator disarms. */
     fun cancel() { workerOnly(); cancelAsync() }
 
@@ -188,5 +193,10 @@ class ShizukuController(context: Context) : AutoCloseable {
         refresh()
     }
 
-    companion object { const val REQUEST_CODE = 4801 }
+    companion object {
+        const val REQUEST_CODE = 4801
+        const val CAPTURE_FAILED = 0
+        const val CAPTURE_OK = 1
+        const val CAPTURE_SECURE_WINDOW = 2
+    }
 }

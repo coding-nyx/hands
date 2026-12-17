@@ -13,10 +13,8 @@ import org.junit.Test
  * Drift here is silent in production: a missing entry just means the agent never sees that tool.
  */
 class DeviceCapabilityParityTest {
-    private val root: File = generateSequence(File(System.getProperty("user.dir")).absoluteFile) { it.parentFile }
+    private val root: File = generateSequence(File(System.getProperty("user.dir") ?: ".").absoluteFile) { it.parentFile }
         .first { File(it, "hands-mcp/tool_catalog.json").isFile }
-
-    private val action = Regex("\"(device\\.[a-z0-9_.]+)\"")
 
     private fun catalogActions(): Set<String> {
         // Each tool has `"action": "device.x"`; excluded host tools carry none.
@@ -127,8 +125,11 @@ class DeviceCapabilityParityTest {
             "device.ocr_snapshot", "device.ui.batch", "device.ui.scroll_until", "device.ui.wait_for", "device.display.move_task",
         )
 
-        /** In the Hands catalog, but the host plugin does not allow them: Companion drives these over the Hands link itself. */
-        val CATALOG_NOT_ON_LANE = setOf("device.notifications.ack", "device.notifications.clear", "device.notifications.list")
+        /** In the Hands catalog, but the host plugin does not allow them: Companion drives notifications locally and live streaming is direct MCP opt-in. */
+        val CATALOG_NOT_ON_LANE = setOf(
+            "device.notifications.ack", "device.notifications.clear", "device.notifications.list",
+            "device.touch", "device.stream.status", "device.stream.start", "device.stream.stop",
+        )
 
         /** Registered by Companion, answered without a Hands catalog tool of their own. */
         val COMPANION_ONLY = setOf("device.noop", "device.arm.renew", "device.notifications")

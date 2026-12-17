@@ -272,15 +272,15 @@ private fun NotificationConsentContent(
                         onToggle = { enabled = !enabled },
                         summary = "Send new notifications to the agent you choose.",
                         modifier = Modifier.testTag("hands.notifications.enabled"),
+                        showDivider = false,
                     )
                 }
 
-                GroupedSection("Recipient") {
+                GroupedSection("Recipient", padded = clients.isEmpty()) {
                     if (clients.isEmpty()) {
                         Text(
                             text = "No agents yet. Connect one on the Clients tab first.",
                             style = CompanionType.Secondary,
-                            modifier = Modifier.padding(vertical = 4.dp),
                         )
                     } else {
                         clients.forEach { client ->
@@ -343,6 +343,7 @@ private fun NotificationConsentContent(
                         on = calls,
                         onToggle = { calls = !calls },
                         summary = "Incoming call alerts only. Never call audio.",
+                        showDivider = false,
                     )
                 }
 

@@ -57,9 +57,7 @@ class HandsOwnershipContractTest {
                 }
             })
         if (companion != null) {
-            if (companion != null) {
             assertEquals("Companion must forward mobile data access to Hands", emptySet<String>(), names(companion, "uses-permission") intersect mobile)
-        }
         }
         val accessibility = "app.hermes.companion.device.CompanionAccessibilityService"
         val notificationListener = "app.hermes.companion.device.CompanionNotificationListener"

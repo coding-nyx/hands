@@ -14,6 +14,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -25,6 +26,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -46,6 +48,8 @@ import app.hermes.companion.design.GroupSurface
 import app.hermes.companion.design.GroupedSection
 import app.hermes.companion.design.IdentityAvatar
 import app.hermes.companion.design.LocalCompanionTokens
+import app.hermes.companion.design.LocalGroupRowInset
+import app.hermes.companion.design.MaterialSymbol
 import app.hermes.companion.design.PageToolbar
 import app.hermes.companion.design.PreferenceRow
 import app.hermes.companion.design.PreferenceToggle
@@ -227,6 +231,7 @@ class MainActivity : ComponentActivity() {
                     webhooks = webhookDestinations,
                     onAllowWebhook = { destination -> act { runtime.allowWebhookDestination(destination) } },
                     onRemoveWebhook = { destination -> act { runtime.removeWebhookDestination(destination) } },
+                    onStopStream = runtime::stopStream,
                 )
 
                 if (pairing.open || pairing.pending != null) {
@@ -241,7 +246,7 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
-                token?.let { (approvalId, secret) ->
+                token?.let { (_, secret) ->
                     AlertDialog(
                         onDismissRequest = { finishManualToken(false); token = null },
                         shape = LocalCompanionTokens.current.shapes.shape(LocalCompanionTokens.current.shapes.large),
@@ -354,8 +359,9 @@ class MainActivity : ComponentActivity() {
 }
 
 
-/** The one status word in the header. The safety state (an agent in control) always wins. */
+/** The one status word in the header. The safety state (live stream / agent in control) always wins. */
 internal fun headerStatus(state: HandsState, privacyActive: Boolean): Pair<String, StatusTone> = when {
+    state.streaming -> "Live video" to StatusTone.LIVE
     state.armed -> "Agent in control" to StatusTone.LIVE
     privacyActive -> "Private entry" to StatusTone.CAUTION
     state.serving -> "Ready" to StatusTone.READY
@@ -459,10 +465,14 @@ fun HandsScreen(
     webhooks: List<WebhookDestination> = emptyList(),
     onAllowWebhook: (String) -> Unit = {},
     onRemoveWebhook: (String) -> Unit = {},
+    onStopStream: () -> Unit = {},
 ) {
+    @Suppress("UNUSED_VARIABLE")
+    val ignoredAllow = onAllow
     var tab by remember(initialTab) { mutableIntStateOf(initialTab) }
     val scroll = remember(tab) { ScrollState(0) }
     val (statusText, statusTone) = headerStatus(state, privacyActive)
+    val pageInset = CompanionSpace.pageInset(LocalConfiguration.current.screenWidthDp.dp)
 
     Column(
         Modifier
@@ -476,7 +486,7 @@ fun HandsScreen(
         if (androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.3f) PageToolbar("Hands", "", context = chip)
         else PageToolbar("Hands", "", actions = { chip() })
         // Opaque and outside the scroller: content scrolls under the tabs, never through them.
-        Box(Modifier.fillMaxWidth().background(CompanionColor.Void).padding(horizontal = CompanionSpace.Page, vertical = 4.dp)) {
+        Box(Modifier.fillMaxWidth().background(CompanionColor.Void).padding(horizontal = pageInset, vertical = CompanionSpace.Xs)) {
             SegmentedControl(
                 options = listOf("Control", "Clients", "Access", "Alerts"),
                 selected = tab,
@@ -486,19 +496,19 @@ fun HandsScreen(
                 stackAtLargeText = false,
             )
         }
-        TopScrollEdge(scroll.value > 0, Modifier.padding(top = 4.dp))
+        TopScrollEdge(scroll.value > 0, Modifier.padding(top = CompanionSpace.Xs))
         Column(
             Modifier
                 .weight(1f)
                 .clipToBounds()
                 .testTag("hands.viewport")
                 .verticalScroll(scroll)
-                .padding(horizontal = CompanionSpace.Page)
-                .padding(top = 12.dp, bottom = 32.dp),
+                .padding(horizontal = pageInset)
+                .padding(top = CompanionSpace.Md, bottom = CompanionSpace.Xxl),
             verticalArrangement = Arrangement.spacedBy(CompanionSpace.Xl),
         ) {
             when (tab) {
-                0 -> ControlTab(state, engine, permissions, privacyActive, onStart, onStopService, onDisarm, onBackend,
+                0 -> ControlTab(state, engine, permissions, privacyActive, onStart, onStopService, onDisarm, onStopStream, onBackend,
                     onTarget, onShizuku, onOpenShizuku, onOverlay, onNotifications, onStartScreen, onProtect,
                     onPrivateEntry, onAccessibilityToggle, onAlwaysOn, onUnattendedRearm, onBatteryOptimization)
                 1 -> ClientsTab(state, clients, remote, onRemote, onPair, onCopyFingerprint, onCreateToken, onRevokeClient, onRevoke)
@@ -520,6 +530,7 @@ private fun ControlTab(
     onStart: () -> Unit,
     onStopService: () -> Unit,
     onDisarm: () -> Unit,
+    onStopStream: () -> Unit,
     onBackend: (String) -> Unit,
     onTarget: (String) -> Unit,
     onShizuku: () -> Unit,
@@ -538,20 +549,54 @@ private fun ControlTab(
     fun granted(id: String) = permissions.firstOrNull { it.id == id }?.granted == true
 
     GroupedSection("Session") {
-        Column(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        GroupBody {
             // The header chip already says Off / Ready; this line only adds who or why.
-            if (state.armed) Text("${state.client} is in control.", style = CompanionType.BodyEmphasis,
-                modifier = Modifier.testTag("hands.controller"))
-            if (privacyActive) Text("Remote access is paused until you finish private entry.", style = CompanionType.BodyEmphasis,
-                modifier = Modifier.testTag("hands.private"))
+            if (state.armed) {
+                Text(
+                    "${state.client} is in control.",
+                    style = CompanionType.BodyEmphasis,
+                    modifier = Modifier.testTag("hands.controller"),
+                )
+            }
+            if (state.streaming) {
+                val streamShape = LocalCompanionTokens.current.shapes.shape(LocalCompanionTokens.current.shapes.medium)
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(CompanionColor.SignalDim, streamShape)
+                        .border(CompanionSpace.Hairline, CompanionColor.Signal.copy(alpha = 0.45f), streamShape)
+                        .padding(horizontal = CompanionSpace.Md, vertical = CompanionSpace.Sm)
+                        .testTag("hands.stream.status"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(CompanionSpace.Sm),
+                ) {
+                    MaterialSymbol("smartphone", color = CompanionColor.Signal, size = 20.dp)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Live video streaming", style = CompanionType.RowTitle, color = CompanionColor.Signal)
+                        state.streamSummary?.takeIf { it.isNotBlank() }?.let {
+                            Text(it, style = CompanionType.Caption, color = CompanionColor.TextDim)
+                        }
+                    }
+                }
+            }
+            if (privacyActive) {
+                Text(
+                    "Remote access is paused until you finish private entry.",
+                    style = CompanionType.BodyEmphasis,
+                    modifier = Modifier.testTag("hands.private"),
+                )
+            }
             sessionNotice(state)?.let { Text(it, style = CompanionType.Secondary, modifier = Modifier.testTag("hands.message")) }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(CompanionSpace.Sm), verticalArrangement = Arrangement.spacedBy(CompanionSpace.Sm)) {
                 if (privacyActive) ActionButton("Finish private entry", onPrivateEntry, kind = ActionKind.PRIMARY)
                 if (!state.serving) ActionButton("Start service", onStart, Modifier.testTag("hands.start"), ActionKind.PRIMARY)
+                if (state.streaming) ActionButton("Stop stream", onStopStream, Modifier.testTag("hands.stream.stop"), ActionKind.DANGER)
                 if (state.armed) ActionButton("Stop control", onDisarm, Modifier.testTag("hands.disarm"), ActionKind.DANGER)
                 if (state.serving) ActionButton("Stop service", onStopService, Modifier.testTag("hands.stop.service"), ActionKind.SECONDARY)
             }
         }
+        HorizontalDivider(color = CompanionColor.Line)
+        val showBatteryNotice = !state.batteryUnrestricted && (state.alwaysOn || state.serving)
         PreferenceToggle(
             "Always on",
             state.alwaysOn,
@@ -565,9 +610,10 @@ private fun ControlTab(
             { onUnattendedRearm(!state.allowUnattendedRearm) },
             Modifier.testTag("hands.unattended_rearm.toggle"),
             summary = "Let a paired agent turn phone control back on after a restart or when its time runs out.",
+            showDivider = showBatteryNotice,
         )
-        if (!state.batteryUnrestricted && (state.alwaysOn || state.serving)) {
-            Box(Modifier.padding(top = 12.dp)) {
+        if (showBatteryNotice) {
+            GroupBody {
                 NoticeRow("Battery saver may stop Hands in the background.", "Allow", onBatteryOptimization,
                     Modifier.testTag("hands.always_on.battery"))
             }
@@ -577,12 +623,15 @@ private fun ControlTab(
     GroupedSection("Agent screen") {
         ChoiceRow("Automatic", state.target == "auto", { onTarget("auto") },
             detail = "A separate screen while locked, your screen while unlocked.")
+        HorizontalDivider(color = CompanionColor.Line)
         ChoiceRow("Separate screen", state.target == "agent", { onTarget("agent") },
             detail = "Agents work on a hidden screen while you use your phone. Needs Shizuku and Android 14.")
+        HorizontalDivider(color = CompanionColor.Line)
         ChoiceRow("This screen", state.target == "primary", { onTarget("primary") },
             detail = "Agents use the screen you see.")
         if (state.target in setOf("agent", "auto")) {
-            Column(Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            HorizontalDivider(color = CompanionColor.Line)
+            GroupBody(verticalSpacing = CompanionSpace.Sm) {
                 Text(
                     when {
                         state.displayId > 0 -> "Agent screen ${state.displayId} is open"
@@ -607,11 +656,12 @@ private fun ControlTab(
     GroupedSection("Control method") {
         ChoiceRow("Automatic", state.backend == "hybrid", { onBackend("hybrid") },
             detail = "Uses Accessibility on your screen and Shizuku for the separate screen.")
+        HorizontalDivider(color = CompanionColor.Line)
         ChoiceRow("Shizuku", state.backend == "shizuku", { onBackend("shizuku") },
             detail = "Uses Shizuku for every action.")
+        HorizontalDivider(color = CompanionColor.Line)
         ChoiceRow("Accessibility", state.backend == "accessibility", { onBackend("accessibility") },
             detail = "Uses Android Accessibility on your screen.")
-        Spacer(Modifier.height(8.dp))
         HorizontalDivider(color = CompanionColor.Line)
         PreferenceRow("Shizuku", summary = engine.message.takeUnless { it == ShizukuStatus().message },
             value = shizukuValue(engine),
@@ -620,32 +670,36 @@ private fun ControlTab(
             modifier = Modifier.testTag("hands.shizuku.status"))
         PreferenceRow("Floating preview", value = if (granted("overlay")) "Allowed" else "Allow", onClick = onOverlay)
         PreferenceRow("Notifications", value = if (granted("service_notifications")) "Allowed" else "Allow", onClick = onNotifications)
-        Row(Modifier.fillMaxWidth().heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 64.dp)
+                .padding(horizontal = LocalGroupRowInset.current, vertical = CompanionSpace.Md),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text("Accessibility", style = CompanionType.RowTitle, modifier = Modifier.weight(1f))
             AccessibilitySwitch(granted("accessibility"), onAccessibilityToggle)
         }
     }
 
-    GroupedSection("Protected apps") {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Hands never opens, reads or controls these apps.", style = CompanionType.Secondary)
-            OutlinedTextField(
-                value = protectDraft,
-                onValueChange = { protectDraft = it },
-                label = { Text("Package names, one per line") },
-                textStyle = CompanionType.Mono,
-                shape = LocalCompanionTokens.current.shapes.shape(LocalCompanionTokens.current.shapes.medium),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = CompanionColor.Ink, unfocusedBorderColor = CompanionColor.LineStrong,
-                    focusedLabelColor = CompanionColor.Text, unfocusedLabelColor = CompanionColor.TextDim,
-                    cursorColor = CompanionColor.Text,
-                ),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp),
-                minLines = 2,
-            )
-            Text("Saving ends the current session. Use exact names or a prefix.* rule.", style = CompanionType.Meta)
-            ActionButton("Save", { onProtect(protectDraft.lines().map { it.trim() }.filter { it.isNotEmpty() }.toSet()) })
-        }
+    GroupedSection("Protected apps", padded = true) {
+        Text("Hands never opens, reads or controls these apps.", style = CompanionType.Secondary)
+        OutlinedTextField(
+            value = protectDraft,
+            onValueChange = { protectDraft = it },
+            label = { Text("Package names, one per line") },
+            textStyle = CompanionType.Mono,
+            shape = LocalCompanionTokens.current.shapes.shape(LocalCompanionTokens.current.shapes.medium),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = CompanionColor.Ink, unfocusedBorderColor = CompanionColor.LineStrong,
+                focusedLabelColor = CompanionColor.Text, unfocusedLabelColor = CompanionColor.TextDim,
+                cursorColor = CompanionColor.Text,
+            ),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp),
+            minLines = 2,
+        )
+        Text("Saving ends the current session. Use exact names or a prefix.* rule.", style = CompanionType.Meta)
+        ActionButton("Save", { onProtect(protectDraft.lines().map { it.trim() }.filter { it.isNotEmpty() }.toSet()) })
     }
 }
 
@@ -665,19 +719,21 @@ private fun ClientsTab(
     var explaining by remember { mutableStateOf(false) }
     var confirmRemoveAll by remember { mutableStateOf(false) }
 
-    GroupedSection("Connect an agent") {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Let an agent on another computer use this phone. You approve every new agent.", style = CompanionType.Body)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ActionButton("Pair an agent", onPair, Modifier.testTag("hands.remote.pair"), ActionKind.PRIMARY,
-                    enabled = remote.enabled)
-                ActionButton("How agents connect", { explaining = true }, kind = ActionKind.TERTIARY)
-            }
-            if (!remote.enabled) Text("Turn on remote access below to pair an agent.", style = CompanionType.Meta)
+    GroupedSection("Connect an agent", padded = true) {
+        Text("Let an agent on another computer use this phone. You approve every new agent.", style = CompanionType.Body)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(CompanionSpace.Sm), verticalArrangement = Arrangement.spacedBy(CompanionSpace.Sm)) {
+            ActionButton("Pair an agent", onPair, Modifier.testTag("hands.remote.pair"), ActionKind.PRIMARY,
+                enabled = remote.enabled)
+            ActionButton("How agents connect", { explaining = true }, kind = ActionKind.TERTIARY)
         }
+        if (!remote.enabled) Text("Turn on remote access below to pair an agent.", style = CompanionType.Meta)
     }
 
     GroupSurface {
+        // Only failures add a sentence; "on" and "off" are already said by the switch.
+        val failure = remote.message.takeIf { !remote.enabled && !remote.starting && it != RemoteAccessState().message }
+        val showStartHint = !state.serving && !remote.enabled && !remote.autoStart
+        val hasRemoteDetails = failure != null || showStartHint || remote.enabled
         PreferenceToggle(
             "Remote access",
             remote.enabled,
@@ -689,51 +745,52 @@ private fun ClientsTab(
                 else -> "Accept paired agents over Wi-Fi or Tailscale. Encrypted."
             },
             enabled = remote.enabled || (state.serving && !remote.starting),
+            showDivider = hasRemoteDetails,
         )
-        // Only failures add a sentence; "on" and "off" are already said by the switch.
-        val failure = remote.message.takeIf { !remote.enabled && !remote.starting && it != RemoteAccessState().message }
-        failure?.let { Text(it, style = CompanionType.Secondary.copy(color = CompanionColor.Danger), modifier = Modifier.padding(top = 8.dp)) }
-        if (!state.serving && !remote.enabled && !remote.autoStart) {
-            Text("Start the service on the Control tab first.", style = CompanionType.Meta, modifier = Modifier.padding(top = 8.dp))
-        }
-        if (remote.enabled) {
-            Column(Modifier.fillMaxWidth().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Addresses", style = CompanionType.Meta)
-                if (remote.endpoints.isEmpty()) Text("No network address yet. Connect to Wi-Fi or Tailscale.", style = CompanionType.Secondary)
-                remote.endpoints.forEach { CopyableValue(it, "Address", "Copy address $it") }
-                Spacer(Modifier.height(8.dp))
-                Text("Phone fingerprint", style = CompanionType.Meta)
-                CopyableValue(remote.fingerprint.chunked(4).joinToString(" "), "Fingerprint", "Copy fingerprint",
-                    style = CompanionType.MonoSmall, onCopy = onCopyFingerprint, singleLine = false)
+        if (hasRemoteDetails) {
+            GroupBody(verticalSpacing = CompanionSpace.Sm) {
+                failure?.let { Text(it, style = CompanionType.Secondary.copy(color = CompanionColor.Danger)) }
+                if (showStartHint) {
+                    Text("Start the service on the Control tab first.", style = CompanionType.Meta)
+                }
+                if (remote.enabled) {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(CompanionSpace.Xs)) {
+                        Text("Addresses", style = CompanionType.Meta)
+                        if (remote.endpoints.isEmpty()) Text("No network address yet. Connect to Wi-Fi or Tailscale.", style = CompanionType.Secondary)
+                        remote.endpoints.forEach { CopyableValue(it, "Address", "Copy address $it") }
+                        Spacer(Modifier.height(CompanionSpace.Sm))
+                        Text("Phone fingerprint", style = CompanionType.Meta)
+                        CopyableValue(remote.fingerprint.chunked(4).joinToString(" "), "Fingerprint", "Copy fingerprint",
+                            style = CompanionType.MonoSmall, onCopy = onCopyFingerprint, singleLine = false)
+                    }
+                }
             }
         }
     }
 
-    GroupedSection("Local connection") {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Local address", style = CompanionType.RowTitle, modifier = Modifier.padding(end = 16.dp))
-                Text("127.0.0.1:8765", style = CompanionType.Mono)
-            }
-            Text("For a computer connected by USB or SSH.", style = CompanionType.Meta)
-            ActionButton("Create local token", onCreateToken, Modifier.testTag("hands.token.create"), ActionKind.SECONDARY)
+    GroupedSection("Local connection", padded = true) {
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(CompanionSpace.Xs)) {
+            Text("Local address", style = CompanionType.RowTitle, modifier = Modifier.padding(end = CompanionSpace.Lg))
+            Text("127.0.0.1:8765", style = CompanionType.Mono)
         }
+        Text("For a computer connected by USB or SSH.", style = CompanionType.Meta)
+        ActionButton("Create local token", onCreateToken, Modifier.testTag("hands.token.create"), ActionKind.SECONDARY)
     }
 
-    GroupedSection("Approved agents") {
-        if (clients.isEmpty()) Text("No agents yet.", style = CompanionType.Secondary, modifier = Modifier.padding(vertical = 4.dp))
+    GroupedSection("Approved agents", padded = true) {
+        if (clients.isEmpty()) Text("No agents yet.", style = CompanionType.Secondary)
         clients.forEachIndexed { index, client ->
             if (index > 0) HorizontalDivider(Modifier.padding(start = 52.dp), color = CompanionColor.Line)
             FlowRow(
-                Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                Modifier.fillMaxWidth().padding(vertical = CompanionSpace.Xs),
+                horizontalArrangement = Arrangement.spacedBy(CompanionSpace.Md),
+                verticalArrangement = Arrangement.spacedBy(CompanionSpace.Sm),
             ) {
                 Row(Modifier.weight(1f).widthIn(min = 160.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    horizontalArrangement = Arrangement.spacedBy(CompanionSpace.Md)) {
                     IdentityAvatar(client.id, client.label)
-                    Column(Modifier.weight(1f)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(client.label, style = CompanionType.RowTitle)
                         Text(agentEnding(client.id), style = CompanionType.Meta)
                     }
@@ -744,7 +801,7 @@ private fun ClientsTab(
             }
         }
         if (clients.isNotEmpty()) {
-            Box(Modifier.padding(top = 8.dp)) {
+            Box(Modifier.padding(top = CompanionSpace.Xs)) {
                 ActionButton("Remove all", { confirmRemoveAll = true }, Modifier.testTag("hands.clients.remove_all"), ActionKind.DANGER)
             }
         }
@@ -853,7 +910,7 @@ private fun AlertsTab(
             enabled = state.serving,
             modifier = Modifier.testTag("hands.notifications.configure"),
         )
-        Column(Modifier.fillMaxWidth().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        GroupBody {
             Text("Only the agent you choose receives them. Sharing never wakes an agent or adds messages to a chat.",
                 style = CompanionType.Secondary)
             if (!state.serving) Text("Start the service on the Control tab first.", style = CompanionType.Meta)
@@ -863,35 +920,33 @@ private fun AlertsTab(
         }
     }
     // Shown only once an agent has asked to send events somewhere.
-    if (webhooks.isNotEmpty()) GroupedSection("Event destinations") {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("An agent asked Hands to send phone events, such as battery, network, screen and notification activity, to these addresses. Nothing is sent until you allow one.",
-                style = CompanionType.Secondary)
-            webhooks.forEachIndexed { index, destination ->
-                if (index > 0) HorizontalDivider(color = CompanionColor.Line)
-                Column(Modifier.fillMaxWidth().testTag("hands.webhook.${destination.authority}"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Column(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalArrangement = Arrangement.Center) {
-                        Text(destination.label, style = CompanionType.Mono)
-                        Text(when {
-                            destination.blocked -> "Blocked. Nothing is sent. Remove it to delete what Hands stored."
-                            destination.approved -> "Allowed"
-                            else -> "Waiting for your approval"
-                        }, style = CompanionType.Meta)
-                    }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (!destination.approved && !destination.blocked) ActionButton("Allow", { onAllowWebhook(destination.authority) },
-                            Modifier.testTag("hands.webhook.allow").semantics { contentDescription = "Allow events to ${destination.label}" },
-                            ActionKind.SECONDARY)
-                        ActionButton("Remove", { onRemoveWebhook(destination.authority) },
-                            Modifier.testTag("hands.webhook.remove").semantics { contentDescription = "Remove ${destination.label}" },
-                            ActionKind.SECONDARY)
-                    }
+    if (webhooks.isNotEmpty()) GroupedSection("Event destinations", padded = true) {
+        Text("An agent asked Hands to send phone events, such as battery, network, screen and notification activity, to these addresses. Nothing is sent until you allow one.",
+            style = CompanionType.Secondary)
+        webhooks.forEachIndexed { index, destination ->
+            if (index > 0) HorizontalDivider(color = CompanionColor.Line)
+            Column(Modifier.fillMaxWidth().testTag("hands.webhook.${destination.authority}"), verticalArrangement = Arrangement.spacedBy(CompanionSpace.Sm)) {
+                Column(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalArrangement = Arrangement.Center) {
+                    Text(destination.label, style = CompanionType.Mono)
+                    Text(when {
+                        destination.blocked -> "Blocked. Nothing is sent. Remove it to delete what Hands stored."
+                        destination.approved -> "Allowed"
+                        else -> "Waiting for your approval"
+                    }, style = CompanionType.Meta)
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(CompanionSpace.Sm), verticalArrangement = Arrangement.spacedBy(CompanionSpace.Sm)) {
+                    if (!destination.approved && !destination.blocked) ActionButton("Allow", { onAllowWebhook(destination.authority) },
+                        Modifier.testTag("hands.webhook.allow").semantics { contentDescription = "Allow events to ${destination.label}" },
+                        ActionKind.SECONDARY)
+                    ActionButton("Remove", { onRemoveWebhook(destination.authority) },
+                        Modifier.testTag("hands.webhook.remove").semantics { contentDescription = "Remove ${destination.label}" },
+                        ActionKind.SECONDARY)
                 }
             }
         }
     }
     GroupedSection("Android access") {
-        PreferenceRow("Notification access", value = if (access) "Allowed" else "Allow", onClick = { onPermission("notifications") })
+        PreferenceRow("Notification access", value = if (access) "Allowed" else "Allow", onClick = { onPermission("notifications") }, showDivider = false)
     }
 }
 

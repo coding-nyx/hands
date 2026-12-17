@@ -74,4 +74,61 @@ class HandsHttpServerTest {
             assertTrue(socket.getInputStream().bufferedReader().readText().startsWith("HTTP/1.1 400"))
         }
     }
+
+    @Test fun streamRouteEnforcesBearerAndOriginRejectionBeforeUpgradingSocket() {
+        var streamedCodec = ""
+        HandsHttpServer(
+            authenticate = { if (it == "test-token") ClientTokens.Client("one", "Test") else null },
+            status = { ok() },
+            command = { _, _ -> ok() },
+            port = 0,
+            stream = { _, query, _, socket ->
+                streamedCodec = query["codec"].orEmpty()
+                val headers = "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.hands.stream-v1\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+                socket.getOutputStream().write(headers.toByteArray(Charsets.US_ASCII))
+                app.hermes.hands.stream.FrameWireCodec.writeHandshake(socket.getOutputStream())
+            },
+        ).use { host ->
+            host.start()
+            assertTrue(request(host, "GET", "/v1/stream?codec=h264", extra = "").startsWith("HTTP/1.1 401"))
+            assertTrue(request(host, "GET", "/v1/stream?codec=h264", extra = "Authorization: Bearer test-token\r\nOrigin: https://evil.test\r\n").startsWith("HTTP/1.1 403"))
+            val valid = request(host, "GET", "/v1/stream?codec=h264")
+            assertTrue(valid.startsWith("HTTP/1.1 200"))
+            assertTrue(valid.endsWith("HLS1"))
+            assertEquals("h264", streamedCodec)
+        }
+    }
+
+    @Test fun streamRoutePreservesPipelinedControlBytesAndNeverWritesHttpErrorAfterUpgrade() {
+        var pipelinedLine = ""
+        HandsHttpServer(
+            authenticate = { if (it == "test-token") ClientTokens.Client("one", "Test") else null },
+            status = { ok() },
+            command = { _, _ -> ok() },
+            port = 0,
+            stream = { _, _, input, socket ->
+                val headers = "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.hands.stream-v1\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+                socket.getOutputStream().write(headers.toByteArray(Charsets.US_ASCII))
+                app.hermes.hands.stream.FrameWireCodec.writeHandshake(socket.getOutputStream())
+                pipelinedLine = input.bufferedReader().readLine().orEmpty()
+                // Throwing after upgrade must not inject an HTTP 400 into the binary stream.
+                throw IllegalStateException("post_upgrade_abort")
+            },
+        ).use { host ->
+            host.start()
+            Socket("127.0.0.1", host.localPort).use { socket ->
+                socket.soTimeout = 3000
+                val raw = "GET /v1/stream?codec=jpeg HTTP/1.1\r\nHost: 127.0.0.1:${host.localPort}\r\n" +
+                    "Authorization: Bearer test-token\r\nConnection: close\r\n\r\n" +
+                    "{\"op\":\"stream.ping\",\"cmd_id\":\"p1\"}\n"
+                socket.getOutputStream().write(raw.toByteArray(Charsets.UTF_8))
+                socket.getOutputStream().flush()
+                val response = socket.getInputStream().bufferedReader().readText()
+                assertTrue(response.startsWith("HTTP/1.1 200"))
+                assertTrue(response.endsWith("HLS1"))
+                assertFalse(response.contains("HTTP/1.1 400"))
+                assertEquals("{\"op\":\"stream.ping\",\"cmd_id\":\"p1\"}", pipelinedLine)
+            }
+        }
+    }
 }

@@ -37,6 +37,9 @@ class HandsStatusFieldsTest {
         assertEquals(1, result.getInt("protocol_version"))
         assertEquals(HandsRuntime.MIN_COMPANION_VERSION_CODE, result.getInt("min_companion"))
         assertEquals("2.4.1", result.getString("app_version"))
+        val stream = result.getJSONObject("stream")
+        assertFalse(stream.getBoolean("streaming"))
+        assertEquals("/v1/stream", stream.getString("stream_path"))
     }
 
     @Test fun anUnknownVersionNameIsLeftOutRatherThanInvented() {

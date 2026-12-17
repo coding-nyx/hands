@@ -201,6 +201,11 @@ def prepare_arguments(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         forms = [bool(set(args) & fields) for fields in ({"ref", "snapshot_id"}, {"text"}, {"x", "y"})]
         if sum(forms) != 1:
             raise BridgeError("invalid_arguments", "Use one click target form: ref/snapshot_id, text, or x/y")
+    if name == "mobile_touch":
+        if args["phase"] != "cancel" and ("x" not in args or "y" not in args):
+            raise BridgeError("invalid_arguments", "Touch down/move/up requires x and y coordinates")
+        if args["phase"] == "cancel" and ("x" in args or "y" in args):
+            raise BridgeError("invalid_arguments", "Touch cancel accepts no coordinates")
     if name == "mobile_swipe":
         forms = [bool(set(args) & fields) for fields in (
             {"x1", "y1", "x2", "y2"}, {"dx", "dy"}, {"from_ref", "to_ref", "snapshot_id"})]
@@ -536,6 +541,7 @@ class HandsClient:
         if not 1 <= timeout <= 60:
             raise ValueError("Timeout must be between 1 and 60 seconds")
         self._token = token
+        self.server_fingerprint = normalize_fingerprint(server_fingerprint) if server_fingerprint is not None else None
         self.timeout = timeout
         self.controller_id = str(uuid.uuid4())
         self.lease_id: str | None = None
@@ -836,6 +842,41 @@ class HandsClient:
                     break
                 time.sleep(reconnect_delay)
 
+    def open_stream(
+        self,
+        *,
+        codec: str = "jpeg",
+        fps: int = 5,
+        max_edge: int = 768,
+        bitrate_kbps: int = 1500,
+        on_frame=None,
+        on_event=None,
+        on_close=None,
+    ):
+        """Build an authenticated HLS1 duplex stream client inheriting this client's token and TLS pin."""
+        with self._lock:
+            if self._closed:
+                raise BridgeError("connection_closed", "This MCP client has closed")
+            lease_id = self.lease_id
+        if not lease_id:
+            raise BridgeError("disarmed", "This MCP client does not hold a controller lease",
+                              "Start the Hands service if needed, then call mobile_arm")
+        from live.protocol import HandsDuplexStreamClient
+        return HandsDuplexStreamClient(
+            endpoint=self.endpoint,
+            token=self._token,
+            lease_id=lease_id,
+            controller_id=self.controller_id,
+            codec=codec,
+            fps=fps,
+            max_edge=max_edge,
+            bitrate_kbps=bitrate_kbps,
+            server_fingerprint=self.server_fingerprint,
+            on_frame=on_frame,
+            on_event=on_event,
+            on_close=on_close,
+        )
+
     def close(self):
         with self._lock:
             if self._closed:
@@ -945,9 +986,35 @@ def tool_result(result: dict[str, Any], screenshot=False, camera_photo=False) ->
     return {"content": content, "structuredContent": result, "isError": result.get("ok") is not True}
 
 
+LIVE_SESSION_TOOL: dict[str, Any] = {
+    "name": "mobile_live_session",
+    "description": (
+        "Optional live video streaming control session for supported video-native models "
+        "(e.g. OpenAI gpt-6.3-astra / gpt-realtime over WebRTC H.264, or Google Gemini Live "
+        "models over BidiGenerateContent WebSocket JPEG). Automatically reports fallback='screenshot_turn_based' "
+        "for unsupported models or when live video is disabled."
+    ),
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "provider": {"type": "string", "minLength": 1, "maxLength": 64},
+            "model": {"type": "string", "minLength": 1, "maxLength": 128},
+            "goal": {"type": "string", "minLength": 1, "maxLength": 4000},
+            "max_duration_seconds": {"type": "integer", "minimum": 5, "maximum": 600, "default": 90},
+            "dry_run": {"type": "boolean", "default": False},
+        },
+        "required": ["provider", "model", "goal"],
+        "additionalProperties": False,
+    },
+}
+
+
 class McpServer:
-    def __init__(self, client: HandsClient):
+    def __init__(self, client: HandsClient, *, enable_live_video: bool = False):
         self.client = client
+        self.enable_live_video = enable_live_video
+        self._tools = TOOLS + ([LIVE_SESSION_TOOL] if enable_live_video else [])
+        self._tools_by_name = {tool["name"]: tool for tool in self._tools}
         self.initialize_seen = False
         self.initialized = False
 
@@ -995,19 +1062,33 @@ class McpServer:
         elif method == "tools/list":
             if params.get("cursor") is not None:
                 return self.error(request_id, -32602, "Unknown tools cursor")
-            result = {"tools": TOOLS}
+            result = {"tools": self._tools}
         elif method == "tools/call":
             name = params.get("name")
-            if not isinstance(name, str) or name not in TOOLS_BY_NAME:
+            if not isinstance(name, str) or name not in self._tools_by_name:
                 return self.error(request_id, -32602, "Unknown tool")
             try:
-                result = tool_result(
-                    self.client.call(name, params.get("arguments", {})),
-                    screenshot=(name == "mobile_screenshot"),
-                    camera_photo=(name == "mobile_camera_capture"),
-                )
+                if name == "mobile_live_session":
+                    validate(params.get("arguments", {}), LIVE_SESSION_TOOL["inputSchema"])
+                    from live.orchestrator import run_mcp_live_session
+                    result = tool_result(run_mcp_live_session(self.client, params.get("arguments", {}), live_enabled=self.enable_live_video))
+                else:
+                    result = tool_result(
+                        self.client.call(name, params.get("arguments", {})),
+                        screenshot=(name == "mobile_screenshot"),
+                        camera_photo=(name == "mobile_camera_capture"),
+                    )
             except BridgeError as exc:
                 result = tool_result(exc.envelope())
+            except Exception:
+                result = tool_result({
+                    "ok": False,
+                    "error": {
+                        "code": "internal_tool_error",
+                        "message": "Tool execution failed unexpectedly.",
+                        **({"fallback": "screenshot_turn_based"} if name == "mobile_live_session" else {}),
+                    },
+                })
         else:
             return self.error(request_id, -32601, "Method not found")
         return {"jsonrpc": "2.0", "id": request_id, "result": result}
@@ -1044,6 +1125,9 @@ def main(argv=None) -> int:
     parser.add_argument("--client-name", help="Label shown for phone approval, 1..80 characters (pairing only)")
     parser.add_argument("--pairing-code-file", help="Private file containing the 8-digit pairing code; otherwise hidden terminal prompt (pairing only)")
     parser.add_argument("--timeout", type=float, default=30.0, help="HTTP timeout in seconds, 1..60 (default: %(default)s)")
+    parser.add_argument("--enable-live-video", action="store_true",
+                        default=os.environ.get("HANDS_LIVE_VIDEO", "").strip().lower() in {"1", "true", "yes"},
+                        help="Opt in to mobile_live_session for video-native models (disabled by default)")
     parser.add_argument("--version", action="version", version=f"hands-mcp {VERSION}")
     args = parser.parse_args(argv)
     if not args.pair and (args.client_name is not None or args.pairing_code_file is not None):
@@ -1082,7 +1166,7 @@ def main(argv=None) -> int:
         print("Hands MCP setup is invalid. Check the loopback/HTTPS endpoint and private pairing-token file.", file=sys.stderr)
         return 2
     try:
-        McpServer(client).run(sys.stdin.buffer, sys.stdout)
+        McpServer(client, enable_live_video=args.enable_live_video).run(sys.stdin.buffer, sys.stdout)
     except (KeyboardInterrupt, BrokenPipeError):
         client.close()
     return 0

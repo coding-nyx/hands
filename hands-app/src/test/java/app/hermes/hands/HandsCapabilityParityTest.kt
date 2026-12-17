@@ -13,7 +13,7 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
 class HandsCapabilityParityTest {
-    private val root: File = generateSequence(File(System.getProperty("user.dir")).absoluteFile) { it.parentFile }
+    private val root: File = generateSequence(File(System.getProperty("user.dir") ?: ".").absoluteFile) { it.parentFile }
         .first { File(it, "hands-mcp/tool_catalog.json").isFile }
 
     private val catalog: Set<String> = Regex("\"action\"\\s*:\\s*\"(device\\.[a-z0-9_.]+)\"")

@@ -33,7 +33,7 @@
 - **Dual-Display Architecture**: Operates on an independent secondary virtual display (Display $N$) without disrupting the user's physical display (Display 0).
 - **True Screen-Off Headless Execution**: Decoupled from physical display composition using a low-latency `<50ms` headless `ImageReader`. Operates through deep sleep without lighting up the phone.
 - **Privileged Shizuku Integration**: Multi-display input injection (`click`, `swipe`, `scroll`, `type`), hardware display captures, and process isolation via Shizuku (`UID 2000`).
-- **Model Context Protocol (MCP)**: Native Python MCP server exposing **94 mobile tools** directly to Claude Desktop, Hermes Agent, Antigravity, or Cursor.
+- **Model Context Protocol (MCP)**: Native Python MCP server exposing **151 mobile tools** directly to Claude Desktop, Hermes Agent, Antigravity, or Cursor, plus optional low-latency live video streaming (`--enable-live-video`) for video-native models (`gpt-6.3-astra`, `gpt-realtime`, Gemini Live).
 - **Privileged App & Device Control**: Silent background app installation/uninstallation via Shizuku (`pm install -r -d -g`), hardware torch/flashlight control, comprehensive clock alarms & timers, full file system access, and system settings.
 - **Safety Boundaries**: Arm-first leased access (`device.arm`), protected package denylists, hardware-backed token encryption, and automatic private entry masking (`DevicePrivacy`).
 - **Doze-Proof Service**: Holds low-power `PARTIAL_WAKE_LOCK` to keep the HTTPS REST server (`:8766`) responsive over Tailscale or local Wi-Fi while sleeping.
@@ -81,7 +81,7 @@ hands/
 ├── hands-engine/      # Privileged Shizuku backend, AIDL service, gestures, and display capture
 ├── hands-client/      # Android client SDK for third-party apps integrating Hands
 ├── feature-device/    # Device accessibility, toolboxes, notification listener, system controls
-├── core-design/       # Cyberpunk theme, glassmorphic UI controls, and typography
+├── core-design/       # Studio dark/light design tokens, grouped cards, symbols, and typography
 ├── core-model/        # Core domain models and JSON serialization
 ├── domain/            # Device lane policy, gestures, and permission contracts
 ├── hands-mcp/         # Python Model Context Protocol server, CLI tool, and tool catalog
@@ -99,8 +99,8 @@ hands/
 ## Prerequisites & Dependencies
 
 ### Android
-- Android 12+ (API 31+) — tested thoroughly on Android 14 (OneUI 6.1, Snapdragon 8 Gen 1).
-- Java 17+ (JDK 17).
+- Android 12–16 (API 31–36) — tested on Samsung Galaxy S22 (`SM-S901E`) and Lenovo `TB373FU` (Android 16).
+- Java 17+ (JDK 17 / JDK 21).
 - Android SDK Build-Tools 35.0.0+.
 - [Shizuku](https://shizuku.rikka.app/) (v13.1.5+) configured via Wireless Debugging or Root.
 
@@ -161,8 +161,8 @@ Add the Hands MCP server to your MCP client configuration (e.g. `claude_desktop_
       "args": [
         "/path/to/hands/hands-mcp/hands_mcp.py",
         "--endpoint", "https://<phone-ip>:8766",
-        "--token-file", "/Users/yourname/.config/hands/token",
-        "--insecure"
+        "--server-fingerprint", "<phone-sha256-fingerprint>",
+        "--token-file", "/Users/yourname/.config/hands/token"
       ]
     }
   }
@@ -222,7 +222,7 @@ For the complete API specification, see [API Documentation](docs/api.md).
 # Run all Android unit tests
 ./gradlew :hands-app:testDebugUnitTest :hands-engine:testDebugUnitTest :hands-client:testDebugUnitTest :domain:test
 
-# Run Hands MCP test suite (91 tests)
+# Run Hands MCP test suite (112 tests)
 python3 -m unittest discover -s hands-mcp/tests/ -p "test_*.py"
 ```
 
@@ -233,6 +233,7 @@ python3 -m unittest discover -s hands-mcp/tests/ -p "test_*.py"
 - [Architecture & Virtual Display Engine](docs/architecture.md)
 - [REST API & Capability Specifications](docs/api.md)
 - [Model Context Protocol (MCP) Setup](docs/mcp-setup.md)
+- [Live Video Streaming & Realtime Control](docs/live-video-streaming.md)
 - [Shizuku Configuration & Permissions](docs/shizuku-guide.md)
 - [Real-World Use Cases](docs/use-cases.md)
 

@@ -15,4 +15,5 @@ interface IHandsService {
     String captureSecureTarget(int displayId, String ref, String snapshotId, String packageName, long sessionEpoch) = 8;
     boolean fillSecureTarget(String handle, String value) = 9;
     void releaseSecureTarget(String handle) = 10;
+    int captureDisplayToSurface(int displayId, in Surface surface, float cursorX, float cursorY) = 12;
 }

@@ -45,11 +45,14 @@ data class HandsState(
     val client: String = "No active controller",
     val message: String = "Start the service and choose a screen for control.",
     val protectedPackages: Set<String> = emptySet(),
+    val streaming: Boolean = false,
+    val streamSummary: String? = null,
 )
 
 interface AgentScreenHost {
     fun start(width: Int, height: Int, density: Int): Int
     fun closeScreen()
+    fun dimensions(): Pair<Int, Int>? = null
 }
 
 /** Agent-neutral policy/executor. No Hermes profile, model or gateway dependency. */
@@ -106,6 +109,7 @@ class HandsRuntime(
         )
     }
     private val cameraOcrTools by lazy { HandsCameraOcrTools(context, captureScreen = { captureScreenForOcr() }) }
+    val streamController by lazy { app.hermes.hands.stream.HandsStreamController(context, this) }
     @Volatile private var approvedPermissions: String? = null
     @Volatile var screenHost: AgentScreenHost? = null
     @Volatile private var observation: ScreenObservation? = null
@@ -215,6 +219,7 @@ class HandsRuntime(
                 }
             }
         } finally {
+            try { streamController.stopIfOwner(clientId = id) } catch (failure: Exception) { android.util.Log.w("HandsRuntime", "Could not stop a removed client's live stream", failure) }
             try { notifications.onClientRevoked(id) } catch (failure: Exception) { android.util.Log.w("HandsRuntime", "Could not end a removed client's notification sharing", failure) }
             try { eventEngine.onClientRevoked(id) } catch (failure: Exception) { android.util.Log.w("HandsRuntime", "Could not end a removed client's event subscriptions", failure) }
         }
@@ -236,11 +241,12 @@ class HandsRuntime(
         privilegedSession = 0
         activeClientId = null
         step("privileged session") { shizuku.cancelAsync() }
+        step("live stream") { streamController.stop() }
         step("agent screen") { screenHost?.closeScreen() }
         step("screen hold") { physicalHold.release(); standaloneHold.release() }
         step("private entry") { secureEntry.cancelPending() }
         step("speech") { SpeechToolbox.stop() }
-        step("state") { _state.value = state.value.copy(consent = false, armed = false, displayId = -1, client = "No active controller", message = "Control is off.") }
+        step("state") { _state.value = state.value.copy(consent = false, armed = false, displayId = -1, client = "No active controller", message = "Control is off.", streaming = false, streamSummary = null) }
     }
 
     fun configureNotifications(enabled: Boolean, clientId: String?, packages: Set<String>, content: String,
@@ -331,6 +337,7 @@ class HandsRuntime(
                 remoteIdentity = identity,
                 pair = remotePairing::request,
                 streamEvents = { reader, listener -> eventEngine.addClientStreamListener(reader.id, listener) },
+                stream = streamController::handleHttpStream,
             )
             next.start()
             remoteServer = next
@@ -387,6 +394,16 @@ class HandsRuntime(
         notifications.close()
     }
 
+    /** Stops any active live video stream without revoking the controller lease. */
+    fun stopStream() {
+        streamController.stop()
+        updateStreamUiState(streaming = false, summary = null)
+    }
+
+    internal fun updateStreamUiState(streaming: Boolean, summary: String?) {
+        _state.value = state.value.copy(streaming = streaming, streamSummary = summary)
+    }
+
     /** A control backend failure does not withdraw the separate notification approval. */
     internal fun stopSession() = disarmControl()
 
@@ -409,6 +426,7 @@ class HandsRuntime(
             directOnlyHolders.clear()
         }
         approvedPermissions = null
+        streamController.stop()
         secureEntry.cancelPending()
         SpeechToolbox.stop()
         privilegedSession = 0
@@ -420,12 +438,16 @@ class HandsRuntime(
         // Releasing the independent display also cancels its pending input/capture.
         screenHost?.closeScreen()
         _state.value = state.value.copy(consent = false, armed = false, displayId = -1, client = controllerLabel,
-            message = "Control is off.")
+            message = "Control is off.", streaming = false, streamSummary = null)
     }
 
-    fun screenOpened(id: Int) { _state.value = state.value.copy(displayId = id) }
+    fun screenOpened(id: Int) {
+        streamController.bumpDisplayGeneration()
+        _state.value = state.value.copy(displayId = id)
+    }
     fun screenClosed() {
         val hadDisplay = state.value.displayId > 0
+        streamController.bumpDisplayGeneration()
         _state.value = state.value.copy(displayId = -1)
         observation = null
         if (hadDisplay && lease.active()) disarmControl()
@@ -467,6 +489,7 @@ class HandsRuntime(
             { status() },
             ::command,
             streamEvents = { reader, listener -> eventEngine.addClientStreamListener(reader.id, listener) },
+            stream = streamController::handleHttpStream,
         )
         next.start()
         server = next
@@ -659,6 +682,7 @@ class HandsRuntime(
             .put("permissions", MobilePermissions.json(context))
             .put("lanes", if (screenReady) "l0+l1" else "l0")
             .put("agent_screen", JSONObject().put("active", st.displayId > 0).put("display_id", st.displayId))
+            .put("stream", streamController.statusJson())
             .put("shizuku", JSONObject().put("installed", engine.installed).put("running", engine.running)
                 .put("permission_granted", engine.permissionGranted).put("bound", engine.bound).put("message", engine.message)))
     }
@@ -682,11 +706,14 @@ class HandsRuntime(
         if (action == "device.agent_screen.stop") { disarm(); return status() }
         if (action == "device.disarm") {
             if (request.has("lease_id")) try {
+                val id = request.getString("lease_id")
                 val last = synchronized(holderClassification) {
-                    val id = request.getString("lease_id")
                     lease.release(owner, id).also { directOnlyHolders.remove(id) }
                 }
-                if (last) disarmControl() else refresh()
+                if (last) disarmControl() else {
+                    streamController.stopIfOwner(leaseId = id)
+                    refresh()
+                }
             } catch (_: Exception) { return error("lease_mismatch", "This controller does not own the current lease") }
             else disarm()
             return status()
@@ -920,6 +947,8 @@ class HandsRuntime(
                         .put("target", "agent").put("active", true).put("available", true))
                 }
                 action == "device.agent_screen.stop" -> { disarm(); return status() }
+                action == "device.stream.start" -> ok(streamController.prepare(client.id, controller, permit.id, args))
+                action == "device.stream.stop" -> { streamController.stop(); ok(streamController.statusJson()) }
                 action == "device.gates.set" -> ok(HandsGates.set(context, this, client.id, args))
                 action == "device.shell.exec" -> {
                     check(shizuku.status.value.bound) { "shizuku_unavailable" }
@@ -965,6 +994,7 @@ class HandsRuntime(
     }
 
     internal fun pauseForPrivateEntry() {
+        streamController.stop()
         observation = null
         privilegedSession = 0L
         shizuku.cancelAsync()
@@ -1089,7 +1119,11 @@ class HandsRuntime(
             checkAllowed()
             val session = privilegedSession
             check(session > 0L) { "disarmed" }
-            return shizuku.execute(action, JSONObject(args.toString()).put("_hands_session", session), display)
+            return shizuku.execute(action, JSONObject(args.toString()).put("_hands_session", session), display).also { reply ->
+                if (reply.optBoolean("ok") && action in setOf("device.open_app", "device.display.move_task")) {
+                    streamController.bumpDisplayGeneration()
+                }
+            }
         }
         check(!agent) { "target_mismatch" }
         fun accessibilityPermit() { checkAllowed(); check(accessibilityReady()) { "a11y_unavailable" } }
@@ -1247,11 +1281,13 @@ class HandsRuntime(
             }
             "device.press" -> service.press(args.getString("key"))
             "device.open_app" -> service.openApp(targetPkg.also { require(it.matches(Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+"))) })
+            "device.touch" -> return error("shizuku_required", "Stateful multi-display touch control requires the Shizuku backend")
             else -> false
         }
         accessibilityPermit()
         observation = null
         if (!success) return error("action_failed", "Android did not complete the requested action")
+        if (action == "device.open_app") streamController.bumpDisplayGeneration()
         return ok().also { reply ->
             runCatching { reply.getJSONObject("result").put("snapshot", snapshot(fresh = true)) }
                 .onFailure { reply.getJSONObject("result").put("observation", JSONObject().put("ok", false).put("error", JSONObject().put("code", "observation_unavailable"))) }
@@ -1296,6 +1332,7 @@ class HandsRuntime(
             "device.power.thermal", "device.thermal" -> JSONObject(SystemToolbox.thermal(context))
             "device.telemetry" -> HandsTelemetry.collect(context, this, args.optBoolean("include_media", true), args.optBoolean("include_notifications", true))
             "device.gates.get" -> HandsGates.get(context, this)
+            "device.stream.status" -> streamController.statusJson()
             "device.power.wake" -> {
                 val pm = context.getSystemService(android.os.PowerManager::class.java)
                 val wl = pm?.newWakeLock(android.os.PowerManager.SCREEN_BRIGHT_WAKE_LOCK or android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP or android.os.PowerManager.ON_AFTER_RELEASE, "hands:wake")
@@ -1361,6 +1398,41 @@ class HandsRuntime(
         return error(code, message)
     }
 
+    internal fun isPairingProtected(): Boolean = pairingBoundary.isProtected
+
+    internal fun verifyStreamPermit(client: ClientTokens.Client, controllerId: String, leaseId: String): Boolean {
+        if (leaseId.isBlank() || tokens.clients().none { it.id == client.id } || pairingBoundary.isProtected || DevicePrivacy.active) return false
+        val owner = "${client.id}:$controllerId"
+        return runCatching {
+            val permit = lease.require(owner, leaseId)
+            permit.id !in directOnlyHolders
+        }.getOrDefault(false)
+    }
+
+    internal fun effectiveStreamDisplayId(): Int {
+        val st = state.value
+        return when (st.target) {
+            "agent" -> st.displayId.takeIf { it > 0 } ?: -1
+            "primary" -> 0
+            "auto" -> if (st.displayId > 0 && (isLocked() || !isScreenOn() || !accessibilityReady())) st.displayId else 0
+            else -> 0
+        }
+    }
+
+    internal fun isStreamDisplayLockedOrOff(): Boolean =
+        effectiveStreamDisplayId() == 0 && (isLocked() || !isScreenOn())
+
+    internal fun currentStreamForegroundPackage(): String? {
+        val disp = effectiveStreamDisplayId()
+        if (disp < 0) return null
+        if (shizuku.status.value.bound) {
+            return runCatching { shizuku.foregroundPackage(disp) }.getOrNull()
+        }
+        return if (disp == 0) runCatching { CompanionAccessibilityService.instance?.rootInActiveWindow?.let { root ->
+            try { root.packageName?.toString() } finally { root.recycle() }
+        } }.getOrNull() else null
+    }
+
     private fun coordinate(args: JSONObject, key: String, bound: Int): Float = args.getDouble(key).also { require(it.isFinite() && it >= 0 && it < bound) }.toFloat()
     private fun isLocked() = context.getSystemService(KeyguardManager::class.java).isKeyguardLocked
     private fun isScreenOn() = context.getSystemService(android.os.PowerManager::class.java).isInteractive
@@ -1397,6 +1469,7 @@ class HandsRuntime(
             "device.snapshot",
             "device.screenshot",
             "device.click",
+            "device.touch",
             "device.long_press",
             "device.double_tap",
             "device.pinch",
@@ -1411,7 +1484,7 @@ class HandsRuntime(
         private val PASSIVE_ACTIONS = setOf("device.display.brightness.get", "device.device.info", "device.audio.volume.get",
             "device.media.sessions", "device.media.now_playing", "device.notifications.nls", "device.power.battery", "device.battery",
             "device.power.state", "device.power.thermal", "device.thermal",
-            "device.telemetry", "device.gates.get", "device.power.wake", "device.keyguard.dismiss", "device.shizuku.connect")
+            "device.telemetry", "device.gates.get", "device.stream.status", "device.power.wake", "device.keyguard.dismiss", "device.shizuku.connect")
         private val RECORDER_ACTIONS = setOf(
             "device.recorder.status",
             "device.recorder.transcripts.list",
@@ -1440,6 +1513,7 @@ class HandsRuntime(
             HandsEventEngine.ACTIONS +
             setOf("device.secure_entry", "device.permissions", "device.status", "device.arm", "device.arm.renew", "device.disarm",
             "device.agent_screen.start", "device.agent_screen.status", "device.agent_screen.stop", "device.device.info",
+            "device.stream.status", "device.stream.start", "device.stream.stop",
             "device.audio.volume.get", "device.audio.volume.set", "device.audio.ringer", "device.media.sessions",
             "device.media.now_playing", "device.media.control", "device.clipboard.get", "device.clipboard.set",
             "device.notifications.nls", "device.display.brightness.get", "device.display.brightness.set",

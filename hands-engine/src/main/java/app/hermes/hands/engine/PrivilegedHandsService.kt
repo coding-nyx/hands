@@ -55,6 +55,17 @@ class PrivilegedHandsService @Keep constructor(context: Context) : IHandsService
     private var observationTimeout: Runnable? = null
     private val privateValues = PrivateValues()
     @Volatile private var privateTarget: PrivateTarget? = null
+    private val directInput = DirectInputInjector()
+    private val agentDisplayId = java.util.concurrent.atomic.AtomicInteger(-1)
+    private val cursorFillPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.rgb(0, 229, 195)
+        style = android.graphics.Paint.Style.FILL
+    }
+    private val cursorStrokePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.BLACK
+        style = android.graphics.Paint.Style.STROKE
+        strokeWidth = 2.5f
+    }
 
     private data class Observation(val id: String, val packageName: String, val windowId: Int, val nodes: JSONArray)
     private class Failure(val code: String, override val message: String) : RuntimeException(message)
@@ -114,6 +125,7 @@ class PrivilegedHandsService @Keep constructor(context: Context) : IHandsService
                 if (observations.containsKey(createdId) || agentDisplay?.display?.displayId == createdId) clearObservationConnection()
                 observations.remove(createdId)
                 if (agentDisplay?.display?.displayId == createdId) {
+                    agentDisplayId.set(-1)
                     agentDisplay = null
                     agentSurface?.release(); agentSurface = null
                 }
@@ -139,12 +151,92 @@ class PrivilegedHandsService @Keep constructor(context: Context) : IHandsService
         agentSurface = surface
         agentDisplay = display
         createdId = display.display.displayId
+        agentDisplayId.set(createdId)
         display.display.displayId
     }
 
     override fun destroyAgentScreen() = privileged { releaseDisplay() }
 
+    /** Runs outside the global command lock so live video capture never stalls <2ms touch injection. */
+    override fun captureDisplayToSurface(displayId: Int, surface: Surface, cursorX: Float, cursorY: Float): Int {
+        checkOwner()
+        val identity = Binder.clearCallingIdentity()
+        return try {
+            if (privateTarget != null || Build.VERSION.SDK_INT < 34 || !surface.isValid) return ShizukuController.CAPTURE_FAILED
+            runCatching { sessions.requireActive() }.getOrElse { return ShizukuController.CAPTURE_FAILED }
+            val activeAgentId = agentDisplayId.get()
+            if (displayId < 0 || (displayId != 0 && displayId != activeAgentId) || displays.getDisplay(displayId) == null) {
+                return ShizukuController.CAPTURE_FAILED
+            }
+            runCatching {
+                val capture = Class.forName("android.window.ScreenCapture")
+                val listener = capture.getMethod("createSyncCaptureListener").invoke(null)
+                val serviceManager = Class.forName("android.os.ServiceManager")
+                val binder = serviceManager.getMethod("getService", String::class.java).invoke(null, "window") as android.os.IBinder
+                val window = Class.forName("android.view.IWindowManager\$Stub").getMethod("asInterface", android.os.IBinder::class.java).invoke(null, binder)
+                val method = window.javaClass.methods.first { it.name == "captureDisplay" && it.parameterTypes.size == 3 }
+                method.isAccessible = true
+                method.invoke(window, displayId, null, listener)
+                val buffer = Class.forName("android.window.ScreenCapture\$SynchronousScreenCaptureListener").getMethod("getBuffer").invoke(listener)
+                    ?: return@runCatching ShizukuController.CAPTURE_FAILED
+                val bufferClass = Class.forName("android.window.ScreenCapture\$ScreenshotHardwareBuffer")
+                val hardware = bufferClass.getMethod("getHardwareBuffer").invoke(buffer) as HardwareBuffer
+                try {
+                    if (bufferClass.getMethod("containsSecureLayers").invoke(buffer) == true) {
+                        return@runCatching ShizukuController.CAPTURE_SECURE_WINDOW
+                    }
+                    val colorSpace = bufferClass.getMethod("getColorSpace").invoke(buffer) as android.graphics.ColorSpace
+                    val wrapped = Bitmap.wrapHardwareBuffer(hardware, colorSpace) ?: return@runCatching ShizukuController.CAPTURE_FAILED
+                    try {
+                        val renderedHardware = runCatching {
+                            val canvas = surface.lockHardwareCanvas()
+                            try {
+                                drawCapturedFrame(canvas, wrapped, cursorX, cursorY)
+                            } finally {
+                                surface.unlockCanvasAndPost(canvas)
+                            }
+                            true
+                        }.getOrDefault(false)
+                        if (renderedHardware) return@runCatching ShizukuController.CAPTURE_OK
+
+                        val swBitmap = wrapped.copy(Bitmap.Config.ARGB_8888, false) ?: return@runCatching ShizukuController.CAPTURE_FAILED
+                        try {
+                            val canvas = surface.lockCanvas(null)
+                            try {
+                                drawCapturedFrame(canvas, swBitmap, cursorX, cursorY)
+                            } finally {
+                                surface.unlockCanvasAndPost(canvas)
+                            }
+                            ShizukuController.CAPTURE_OK
+                        } finally {
+                            swBitmap.recycle()
+                        }
+                    } finally {
+                        wrapped.recycle()
+                    }
+                } finally {
+                    hardware.close()
+                }
+            }.getOrDefault(ShizukuController.CAPTURE_FAILED)
+        } finally {
+            Binder.restoreCallingIdentity(identity)
+        }
+    }
+
+    private fun drawCapturedFrame(canvas: android.graphics.Canvas, bitmap: Bitmap, cursorX: Float, cursorY: Float) {
+        val dst = android.graphics.Rect(0, 0, canvas.width, canvas.height)
+        canvas.drawBitmap(bitmap, null, dst, null)
+        if (cursorX >= 0f && cursorY >= 0f && bitmap.width > 0 && bitmap.height > 0) {
+            val sx = cursorX * canvas.width / bitmap.width
+            val sy = cursorY * canvas.height / bitmap.height
+            canvas.drawCircle(sx, sy, 10f, cursorFillPaint)
+            canvas.drawCircle(sx, sy, 10f, cursorStrokePaint)
+        }
+    }
+
     private fun releaseDisplay() {
+        directInput.releaseAll()
+        agentDisplayId.set(-1)
         if (privateTarget?.displayId == agentDisplay?.display?.displayId) clearPrivateTarget()
         clearObservationConnection()
         agentDisplay?.display?.displayId?.let { observations.remove(it) }
@@ -158,6 +250,7 @@ class PrivilegedHandsService @Keep constructor(context: Context) : IHandsService
         // The reserved lifecycle RPC is also called by Shizuku's own shell/root server.
         val caller = Binder.getCallingUid()
         if (caller != ownerUid && caller != Process.myUid() && caller != 0) throw SecurityException("Untrusted lifecycle caller")
+        directInput.releaseAll()
         sessions.cancel { activeProcess?.destroyForcibly() }
         val identity = Binder.clearCallingIdentity()
         try { synchronized(lock) { clearPrivateTarget(); releaseDisplay(); privateValues.clear(); callbacks.quitSafely() } }
@@ -167,6 +260,7 @@ class PrivilegedHandsService @Keep constructor(context: Context) : IHandsService
 
     override fun cancel() {
         checkOwner()
+        directInput.releaseAll()
         sessions.cancel { activeProcess?.destroyForcibly() }
         // Cancellation must latch before waiting behind observation IPC. A later beginSession
         // closes old observations synchronously; this callback never closes that new session.
@@ -177,6 +271,7 @@ class PrivilegedHandsService @Keep constructor(context: Context) : IHandsService
 
     override fun beginSession(): Long = privileged {
         check(privateTarget == null) { "privacy_active" }
+        directInput.releaseAll()
         clearObservationConnection()
         sessions.begin { activeProcess?.destroyForcibly() }
     }
@@ -441,9 +536,26 @@ class PrivilegedHandsService @Keep constructor(context: Context) : IHandsService
                         val values = args.optJSONArray("xy")
                         (values?.getDouble(0) ?: args.getDouble("x")) to (values?.getDouble(1) ?: args.getDouble("y"))
                     }
-                    input(displayId, "tap", EnginePolicy.coordinate(xy.first, width), EnginePolicy.coordinate(xy.second, height))
+                    val cx = EnginePolicy.coordinate(xy.first, width)
+                    val cy = EnginePolicy.coordinate(xy.second, height)
+                    if (!directInput.tap(displayId, cx.toFloat(), cy.toFloat())) {
+                        input(displayId, "tap", cx, cy)
+                    }
                     observations.remove(displayId)
                     JSONObject().put("display_id", displayId).put("input_submitted", true).put("delivery_verified", false)
+                }
+                "device.touch" -> {
+                    val (width, height) = size(displayId)
+                    val phase = args.getString("phase")
+                    require(phase in setOf("down", "move", "up", "cancel")) { "invalid_touch_phase" }
+                    val x = if (phase == "cancel") 0f else EnginePolicy.coordinate(args.getDouble("x"), width).toFloat()
+                    val y = if (phase == "cancel") 0f else EnginePolicy.coordinate(args.getDouble("y"), height).toFloat()
+                    if (!directInput.touch(displayId, phase, x, y)) {
+                        if (phase == "cancel") directInput.releaseAll(displayId)
+                        else throw Failure("touch_injection_failed", "Direct touch injection rejected phase=$phase")
+                    }
+                    observations.remove(displayId)
+                    JSONObject().put("display_id", displayId).put("phase", phase).put("input_submitted", true).put("delivery_verified", false)
                 }
                 "device.swipe" -> {
                     val (width, height) = size(displayId)
@@ -461,9 +573,14 @@ class PrivilegedHandsService @Keep constructor(context: Context) : IHandsService
                         else -> throw Failure("invalid_swipe", "Supply coordinates, both snapshot refs, or dx and dy")
                     }
                     require(points[0] != points[2] || points[1] != points[3]) { "invalid_swipe" }
-                    input(displayId, "swipe", EnginePolicy.coordinate(points[0], width), EnginePolicy.coordinate(points[1], height),
-                        EnginePolicy.coordinate(points[2], width), EnginePolicy.coordinate(points[3], height),
-                        EnginePolicy.duration(args.optInt("duration_ms", 350)).toString())
+                    val x1 = EnginePolicy.coordinate(points[0], width)
+                    val y1 = EnginePolicy.coordinate(points[1], height)
+                    val x2 = EnginePolicy.coordinate(points[2], width)
+                    val y2 = EnginePolicy.coordinate(points[3], height)
+                    val dur = EnginePolicy.duration(args.optInt("duration_ms", 350))
+                    if (!directInput.swipe(displayId, x1.toFloat(), y1.toFloat(), x2.toFloat(), y2.toFloat(), dur)) {
+                        input(displayId, "swipe", x1, y1, x2, y2, dur.toString())
+                    }
                     observations.remove(displayId)
                     JSONObject().put("display_id", displayId).put("input_submitted", true).put("delivery_verified", false)
                 }
@@ -472,7 +589,9 @@ class PrivilegedHandsService @Keep constructor(context: Context) : IHandsService
                     val bounds = if (args.has("ref")) verifyRefs(displayId, args, listOf("ref")).getValue("ref")
                         .getJSONArray("bounds").let { values -> List(4) { values.getInt(it) } } else null
                     val points = EngineGesturePolicy.scroll(width, height, args.getString("direction"), bounds)
-                    input(displayId, "swipe", *points.map { it.toFloat().toString() }.toTypedArray(), "350")
+                    if (!directInput.swipe(displayId, points[0].toFloat(), points[1].toFloat(), points[2].toFloat(), points[3].toFloat(), 350)) {
+                        input(displayId, "swipe", *points.map { it.toFloat().toString() }.toTypedArray(), "350")
+                    }
                     observations.remove(displayId)
                     JSONObject().put("display_id", displayId).put("input_submitted", true).put("delivery_verified", false)
                 }
@@ -977,6 +1096,7 @@ class PrivilegedHandsService @Keep constructor(context: Context) : IHandsService
     }
 
     private fun typeText(displayId: Int, args: JSONObject): JSONObject {
+        directInput.releaseAll(displayId)
         val text = args.optString("text", "")
         val clear = args.optBoolean("clear", false)
         val submit = args.optBoolean("submit", false)
@@ -1104,7 +1224,9 @@ class PrivilegedHandsService @Keep constructor(context: Context) : IHandsService
                     )
                 }
                 val key = EnginePolicy.keys[name] ?: throw Failure("invalid_key", "Unsupported key")
-                input(displayId, "keyevent", key.toString())
+                if (!directInput.key(displayId, key)) {
+                    input(displayId, "keyevent", key.toString())
+                }
             }
         }
         observations.remove(displayId)

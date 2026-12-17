@@ -32,6 +32,7 @@ import app.hermes.companion.design.CompanionColor
 import app.hermes.companion.design.CompanionSpace
 import app.hermes.companion.design.CompanionType
 import app.hermes.companion.design.LocalCompanionTokens
+import app.hermes.companion.design.LocalGroupRowInset
 import app.hermes.companion.design.MaterialSymbol
 
 /** Large text moves trailing controls under their labels instead of squeezing them. */
@@ -62,8 +63,8 @@ fun ChoiceRow(
             .heightIn(min = 56.dp)
             .clip(tokens.shapes.shape(tokens.shapes.small))
             .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
-            .padding(vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(horizontal = LocalGroupRowInset.current, vertical = CompanionSpace.Md),
+        horizontalArrangement = Arrangement.spacedBy(CompanionSpace.Md),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (!trailingRadio) Radio()
@@ -194,6 +195,22 @@ fun CopyableValue(
             modifier = Modifier.size(48.dp).semantics { contentDescription = description },
         ) { MaterialSymbol("content_copy", CompanionColor.TextDim, size = 20.dp) }
     }
+}
+
+/** Content block inset inside a mixed (unpadded) GroupSurface card, aligned to PreferenceRow. */
+@Composable
+fun GroupBody(
+    modifier: Modifier = Modifier,
+    verticalSpacing: androidx.compose.ui.unit.Dp = CompanionSpace.Md,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(
+        modifier
+            .fillMaxWidth()
+            .padding(horizontal = LocalGroupRowInset.current, vertical = CompanionSpace.Lg),
+        verticalArrangement = Arrangement.spacedBy(verticalSpacing),
+        content = content,
+    )
 }
 
 /** Fallback detail that tells same-named agents apart without truncating their ids. */

@@ -1,9 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="studio_background">#111110</color>
-    <color name="studio_ink">#EDEDEB</color>
-    <color name="studio_text">#EDEDEB</color>
-    <color name="studio_surface_muted">#232220</color>
+    <color name="studio_background">#171614</color>
+    <color name="studio_ink">#F2F0EB</color>
+    <color name="studio_text">#F2F0EB</color>
+    <color name="studio_surface_muted">#242220</color>
+    <color name="studio_card_border">#2B2825</color>
+    <color name="studio_danger">#F26D6D</color>
     <bool name="studio_light_bars">false</bool>
     <style name="Theme.HermesHands.Base" parent="android:Theme.Material.NoActionBar" />
 </resources>

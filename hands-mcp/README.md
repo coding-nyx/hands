@@ -191,8 +191,10 @@ adb forward --remove tcp:8765
 
 ## Tools
 
-The shipped [tool catalog](tool_catalog.json) contains **79 typed tools** and
-**76 device action mappings**. It is standalone source data: the adapter never
+The shipped [tool catalog](tool_catalog.json) contains **151 typed tools** and
+**148 device action mappings** (plus the optional `mobile_live_session` tool
+when launched with `--enable-live-video` or `HANDS_LIVE_VIDEO=1`; see
+[Live Video Streaming](../docs/live-video-streaming.md)). It is standalone source data: the adapter never
 imports a Companion/Hermes plugin, gateway, or Android source checkout at runtime.
 Discovered tools describe the common API; the phone's returned capabilities,
 local permissions, service state and backend readiness remain authoritative.

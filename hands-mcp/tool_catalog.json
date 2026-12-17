@@ -784,7 +784,7 @@
     },
     {
       "name": "mobile_audio_ringer",
-      "description": "Read or set the ringer mode (normal / vibrate / silent). silent requires Do Not Disturb access \u2014 otherwise returns policy_denied. Requires ARMED for the destructive set.",
+      "description": "Read or set the ringer mode (normal / vibrate / silent). silent requires Do Not Disturb access — otherwise returns policy_denied. Requires ARMED for the destructive set.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1012,7 +1012,7 @@
     },
     {
       "name": "mobile_notification_action",
-      "description": "Press a plain (non-text) button on a shade notification by index \u2014 'Mark as read', 'Archive', 'Snooze'. Far more reliable than finding the button with snapshot/click, and it does not bring the app to the foreground. Refuses buttons that expect text. Requires ARMED.",
+      "description": "Press a plain (non-text) button on a shade notification by index — 'Mark as read', 'Archive', 'Snooze'. Far more reliable than finding the button with snapshot/click, and it does not bring the app to the foreground. Refuses buttons that expect text. Requires ARMED.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1060,7 +1060,7 @@
     },
     {
       "name": "mobile_notification_dismiss",
-      "description": "Clear one notification from the shade. Does not act on its content \u2014 the message stays unread in the app. Requires ARMED.",
+      "description": "Clear one notification from the shade. Does not act on its content — the message stays unread in the app. Requires ARMED.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1164,7 +1164,7 @@
     },
     {
       "name": "mobile_sms_compose",
-      "description": "Open the messaging app with the recipient and text pre-filled, for the user to send. Needs no SMS permission at all, so this is the preferred way to text someone. Puts an app on screen (returns screen_changed) and needs_user=true \u2014 the message is NOT sent until the user taps send. Requires ARMED. When target=agent, this primary-screen handoff requires explicit allow_primary_handoff=true; otherwise it is refused before launch.",
+      "description": "Open the messaging app with the recipient and text pre-filled, for the user to send. Needs no SMS permission at all, so this is the preferred way to text someone. Puts an app on screen (returns screen_changed) and needs_user=true — the message is NOT sent until the user taps send. Requires ARMED. When target=agent, this primary-screen handoff requires explicit allow_primary_handoff=true; otherwise it is refused before launch.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1191,7 +1191,7 @@
     },
     {
       "name": "mobile_calls_log",
-      "description": "Read the call log, newest first, as {id, number, name, type, date_ms, duration_s}. type is incoming/outgoing/missed/voicemail/rejected/blocked; filter with type= and since_ms=. Private history \u2014 read the narrowest slice that answers the question. Requires ARMED and the READ_CALL_LOG grant.",
+      "description": "Read the call log, newest first, as {id, number, name, type, date_ms, duration_s}. type is incoming/outgoing/missed/voicemail/rejected/blocked; filter with type= and since_ms=. Private history — read the narrowest slice that answers the question. Requires ARMED and the READ_CALL_LOG grant.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1222,7 +1222,7 @@
     },
     {
       "name": "mobile_calls_dial",
-      "description": "Open the dialer with a number pre-filled, for the user to press call. Needs no permission. Puts an app on screen (screen_changed) and needs_user=true \u2014 no call is placed. Requires ARMED. When target=agent, this primary-screen handoff requires explicit allow_primary_handoff=true; otherwise it is refused before launch.",
+      "description": "Open the dialer with a number pre-filled, for the user to press call. Needs no permission. Puts an app on screen (screen_changed) and needs_user=true — no call is placed. Requires ARMED. When target=agent, this primary-screen handoff requires explicit allow_primary_handoff=true; otherwise it is refused before launch.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1290,7 +1290,7 @@
     },
     {
       "name": "mobile_speak",
-      "description": "Make the phone say something out loud. Needs no Android permission and works with the screen off, so it is the cheapest way to reach a human who is near the phone but not looking at it. Speech plays on the music stream: the result includes music_volume and audible=false when the phone is muted, which is the one way this silently fails \u2014 check it before assuming the user heard you. Returns as soon as the utterance is queued unless you pass wait_ms. Requires ARMED.",
+      "description": "Make the phone say something out loud. Needs no Android permission and works with the screen off, so it is the cheapest way to reach a human who is near the phone but not looking at it. Speech plays on the music stream: the result includes music_volume and audible=false when the phone is muted, which is the one way this silently fails — check it before assuming the user heard you. Returns as soon as the utterance is queued unless you pass wait_ms. Requires ARMED.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1354,7 +1354,7 @@
     },
     {
       "name": "mobile_alarm_set",
-      "description": "Set an alarm on the phone's clock app. Install-time permission only, no runtime prompt. skip_ui (default true) asks the clock app to set it without coming to the foreground \u2014 the one intent handoff that can be silent \u2014 but no clock app is obliged to honour it, so the result reports skip_ui_requested rather than promising the screen stayed put. Requires ARMED. When target=agent, this primary-screen handoff requires explicit allow_primary_handoff=true; otherwise it is refused before launch.",
+      "description": "Set an alarm on the phone's clock app. Install-time permission only, no runtime prompt. skip_ui (default true) asks the clock app to set it without coming to the foreground — the one intent handoff that can be silent — but no clock app is obliged to honour it, so the result reports skip_ui_requested rather than promising the screen stayed put. Requires ARMED. When target=agent, this primary-screen handoff requires explicit allow_primary_handoff=true; otherwise it is refused before launch.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1566,7 +1566,7 @@
     },
     {
       "name": "mobile_media_play_search",
-      "description": "Start playback by search query \u2014 'play <artist>', 'play <song>'. Fills the gap in the media tools: mobile_media_control needs a session that already exists, so nothing could start playback from cold. A media app takes the query and begins playing, which changes what is on screen. Requires ARMED. When target=agent, this primary-screen handoff requires explicit allow_primary_handoff=true; otherwise it is refused before launch.",
+      "description": "Start playback by search query — 'play <artist>', 'play <song>'. Fills the gap in the media tools: mobile_media_control needs a session that already exists, so nothing could start playback from cold. A media app takes the query and begins playing, which changes what is on screen. Requires ARMED. When target=agent, this primary-screen handoff requires explicit allow_primary_handoff=true; otherwise it is refused before launch.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1656,7 +1656,7 @@
     },
     {
       "name": "mobile_settings_open",
-      "description": "Deep-link a Settings page. This is the honest answer for everything the platform refuses to let an app change directly \u2014 Wi-Fi, Bluetooth, airplane mode \u2014 and the way to send the user to grant a special permission. Pages: wifi, bluetooth, airplane, location, accessibility, notification_listener, dnd_access, usage_access, write_settings, battery_optimization, app_details, date, sound, display. Puts Settings on screen; a human must finish. Requires ARMED. When target=agent, this primary-screen handoff requires explicit allow_primary_handoff=true; otherwise it is refused before launch.",
+      "description": "Deep-link a Settings page. This is the honest answer for everything the platform refuses to let an app change directly — Wi-Fi, Bluetooth, airplane mode — and the way to send the user to grant a special permission. Pages: wifi, bluetooth, airplane, location, accessibility, notification_listener, dnd_access, usage_access, write_settings, battery_optimization, app_details, date, sound, display. Puts Settings on screen; a human must finish. Requires ARMED. When target=agent, this primary-screen handoff requires explicit allow_primary_handoff=true; otherwise it is refused before launch.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1776,7 +1776,7 @@
     },
     {
       "name": "mobile_location_last",
-      "description": "The most recent position the phone already holds, as {latitude, longitude, accuracy_m, provider, time_ms, age_ms, precise}. Does not request a new fix, so it is instant and costs no battery \u2014 but check age_ms: a stale fix is not where the phone is now. precise=false means only coarse permission was granted. Requires ARMED and a location grant.",
+      "description": "The most recent position the phone already holds, as {latitude, longitude, accuracy_m, provider, time_ms, age_ms, precise}. Does not request a new fix, so it is instant and costs no battery — but check age_ms: a stale fix is not where the phone is now. precise=false means only coarse permission was granted. Requires ARMED and a location grant.",
       "inputSchema": {
         "type": "object",
         "properties": {},
@@ -1799,7 +1799,7 @@
     },
     {
       "name": "mobile_power_state",
-      "description": "Power state: {interactive, power_save_mode, device_idle, ignoring_battery_optimizations}. Check `interactive` before planning a snapshot/tap run \u2014 driving UI on a phone with the screen off usually does nothing useful. No permission. Allowed while disarmed.",
+      "description": "Power state: {interactive, power_save_mode, device_idle, ignoring_battery_optimizations}. Check `interactive` before planning a snapshot/tap run — driving UI on a phone with the screen off usually does nothing useful. No permission. Allowed while disarmed.",
       "inputSchema": {
         "type": "object",
         "properties": {},
@@ -1823,7 +1823,7 @@
     },
     {
       "name": "mobile_app_usage",
-      "description": "Foreground time per app over a window, busiest first, as {package, foreground_ms, last_used_ms}. Defaults to the last 24h. Needs Usage access, a SPECIAL permission granted under Settings > Special app access > Usage access \u2014 an ungranted app gets an empty list from Android, so this reports permission_denied instead of claiming the user used nothing. Private data. Requires ARMED.",
+      "description": "Foreground time per app over a window, busiest first, as {package, foreground_ms, last_used_ms}. Defaults to the last 24h. Needs Usage access, a SPECIAL permission granted under Settings > Special app access > Usage access — an ungranted app gets an empty list from Android, so this reports permission_denied instead of claiming the user used nothing. Private data. Requires ARMED.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1857,7 +1857,7 @@
     },
     {
       "name": "mobile_dnd_set",
-      "description": "Set Do Not Disturb. mode=all (off) | priority | none (total silence) | alarms. Needs DND access, a SPECIAL permission the user grants in Settings \u2014 this checks first and names the page rather than letting the platform silently ignore the change. Silencing a phone can make the user miss something real: say what you are doing and why. Requires ARMED.",
+      "description": "Set Do Not Disturb. mode=all (off) | priority | none (total silence) | alarms. Needs DND access, a SPECIAL permission the user grants in Settings — this checks first and names the page rather than letting the platform silently ignore the change. Silencing a phone can make the user miss something real: say what you are doing and why. Requires ARMED.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -3840,6 +3840,117 @@
         "additionalProperties": false
       },
       "action": "device.webhooks.test"
+    },
+    {
+      "name": "mobile_touch",
+      "description": "Inject a low-latency stateful touch phase (down, move, up, or cancel) on the armed target display via Shizuku InputManager. Requires ARMED.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "phase": {
+            "type": "string",
+            "enum": [
+              "down",
+              "move",
+              "up",
+              "cancel"
+            ]
+          },
+          "x": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 16384
+          },
+          "y": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 16384
+          }
+        },
+        "required": [
+          "phase"
+        ],
+        "additionalProperties": false
+      },
+      "action": "device.touch"
+    },
+    {
+      "name": "mobile_stream_status",
+      "description": "Read live video stream status, negotiated codec/FPS parameters, and current display_generation. Allowed while disarmed.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "action": "device.stream.status",
+      "passive": true
+    },
+    {
+      "name": "mobile_stream_start",
+      "description": "Prepare and authorize an optional live video stream session (H.264 Annex-B or dirty-deduplicated JPEG) over GET /v1/stream for the active controller lease. Requires ARMED.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "codec": {
+            "type": "string",
+            "enum": [
+              "jpeg",
+              "h264"
+            ],
+            "default": "jpeg"
+          },
+          "max_edge": {
+            "type": "integer",
+            "minimum": 128,
+            "maximum": 1920,
+            "default": 768
+          },
+          "fps": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 30,
+            "default": 5
+          },
+          "bitrate_kbps": {
+            "type": "integer",
+            "minimum": 128,
+            "maximum": 12000,
+            "default": 1500
+          },
+          "jpeg_quality": {
+            "type": "integer",
+            "minimum": 20,
+            "maximum": 95,
+            "default": 72
+          },
+          "composite_cursor": {
+            "type": "boolean",
+            "default": true
+          },
+          "dedupe_static_frames": {
+            "type": "boolean",
+            "default": true
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "action": "device.stream.start"
+    },
+    {
+      "name": "mobile_stream_stop",
+      "description": "Stop any active or prepared live video stream session on the phone. Requires ARMED.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "action": "device.stream.stop"
     }
   ]
 }

@@ -60,6 +60,13 @@ class HandsRevampRenderTest {
     @Test @Config(qualifiers = "w360dp-h800dp-night-xhdpi") fun controlArmedDark() {
         show(armed); rule.onNodeWithText("Agent in control").assertIsDisplayed(); capture("control-armed-dark")
     }
+    @Test @Config(qualifiers = "w360dp-h800dp-night-xhdpi") fun controlStreamingDark() {
+        show(armed.copy(streaming = true, streamSummary = "H.264 · 10 fps · 432×768"))
+        rule.onNodeWithText("Live video").assertIsDisplayed()
+        rule.onNodeWithTag("hands.stream.status").assertIsDisplayed()
+        rule.onNodeWithTag("hands.stream.stop").assertIsDisplayed()
+        capture("control-streaming-dark")
+    }
     @Test fun controlPrivateEntryLight() {
         show(armed, privacy = true)
         // Safety wins: the chip still says an agent is in control, and Session explains both facts.

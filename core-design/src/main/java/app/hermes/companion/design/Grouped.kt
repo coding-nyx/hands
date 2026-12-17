@@ -64,6 +64,7 @@ fun PreferenceRow(
     selected: Boolean = false,
     /** Draws a small spinner before [value] while it is still being worked out. */
     valueBusy: Boolean = false,
+    showDivider: Boolean = true,
 ) {
     val large = LocalDensity.current.fontScale >= 1.5f
     Column(Modifier.fillMaxWidth()) {
@@ -91,16 +92,16 @@ fun PreferenceRow(
             }
             if (onClick != null) ControlIcon(if (selected) ControlGlyph.CHECK else ControlGlyph.CHEVRON)
         }
-        HorizontalDivider(color = CompanionColor.Line)
+        if (showDivider) HorizontalDivider(color = CompanionColor.Line)
     }
 }
 
 @Composable
 fun PreferenceToggle(title: String, on: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier,
-    summary: String? = null, enabled: Boolean = true) {
+    summary: String? = null, enabled: Boolean = true, showDivider: Boolean = true) {
     Column(Modifier.fillMaxWidth()) {
         ToggleRow(title, on, onToggle, hint = summary, enabled = enabled, modifier = modifier.padding(horizontal = LocalGroupRowInset.current))
-        HorizontalDivider(color = CompanionColor.Line)
+        if (showDivider) HorizontalDivider(color = CompanionColor.Line)
     }
 }
 

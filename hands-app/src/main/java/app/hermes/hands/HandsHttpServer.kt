@@ -25,6 +25,7 @@ class HandsHttpServer(
     private val pair: ((JSONObject, String) -> JSONObject)? = null,
     /** Subscribes one authenticated client to the event stream and returns the unsubscribe. Events are filtered per client by the owner. */
     private val streamEvents: ((ClientTokens.Client, (JSONObject) -> Unit) -> () -> Unit)? = null,
+    private val stream: ((ClientTokens.Client, Map<String, String>, java.io.InputStream, Socket) -> Unit)? = null,
 ) : AutoCloseable {
     @Volatile private var socket: ServerSocket? = null
     @Volatile private var closed = false
@@ -62,6 +63,7 @@ class HandsHttpServer(
 
     private fun handle(client: Socket, serverPort: Int, peer: String) {
         var tlsEstablished = remoteIdentity == null
+        var streamUpgraded = false
         // Absolute deadline also stops peers that drip bytes just before each socket timeout.
         var readDeadline: java.util.concurrent.ScheduledFuture<*>? = null
         var responseDeadline: java.util.concurrent.ScheduledFuture<*>? = null
@@ -138,6 +140,19 @@ class HandsHttpServer(
                 return json
             }
 
+            val rawTarget = request[1]
+            val pathOnly = rawTarget.substringBefore('?')
+            val isStream = stream != null && request[0] == "GET" && pathOnly == "/v1/stream" && bodyLength == 0
+            if (isStream) {
+                readDeadline.cancel(false)
+                streamUpgraded = true
+                client.tcpNoDelay = true
+                client.soTimeout = 0
+                val query = parseQuery(rawTarget.substringAfter('?', ""))
+                checkNotNull(stream).invoke(checkNotNull(identity), query, input, client)
+                return
+            }
+
             val body = when {
                 isPair -> jsonBody(2048).also {
                     require(it.keys().asSequence().toSet() == setOf("code", "client_name"))
@@ -177,12 +192,27 @@ class HandsHttpServer(
             }
             respond(client, 200, result)
         } catch (_: Exception) {
-            // A plaintext or failed TLS connection never receives a plaintext HTTP response.
-            if (tlsEstablished) runCatching { respond(client, 400, error("bad_request", "Malformed or expired request")) }
+            // A plaintext, failed TLS, or already-upgraded HLS1 stream never receives a plaintext HTTP 400 response.
+            if (tlsEstablished && !streamUpgraded) runCatching { respond(client, 400, error("bad_request", "Malformed or expired request")) }
         } finally {
             readDeadline?.cancel(false)
             responseDeadline?.cancel(false)
         }
+    }
+
+    private fun parseQuery(rawQuery: String): Map<String, String> {
+        if (rawQuery.isEmpty()) return emptyMap()
+        require(rawQuery.length <= 1024) { "Query string too long" }
+        val result = linkedMapOf<String, String>()
+        for (pair in rawQuery.split('&')) {
+            if (pair.isEmpty()) continue
+            val idx = pair.indexOf('=')
+            val key = java.net.URLDecoder.decode(if (idx >= 0) pair.substring(0, idx) else pair, Charsets.UTF_8.name())
+            val value = if (idx >= 0) java.net.URLDecoder.decode(pair.substring(idx + 1), Charsets.UTF_8.name()) else ""
+            require(key.matches(Regex("[a-z0-9_]{1,48}")) && key !in result) { "Invalid query key" }
+            result[key] = value
+        }
+        return result
     }
 
     private fun respond(client: Socket, status: Int, body: JSONObject) {
