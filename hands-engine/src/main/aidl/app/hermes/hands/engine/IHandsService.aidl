@@ -1,5 +1,6 @@
 package app.hermes.hands.engine;
 
+import android.os.ParcelFileDescriptor;
 import android.view.Surface;
 
 /** Private app-to-Shizuku IPC. No arbitrary shell command interface. */
@@ -16,4 +17,5 @@ interface IHandsService {
     boolean fillSecureTarget(String handle, String value) = 9;
     void releaseSecureTarget(String handle) = 10;
     int captureDisplayToSurface(int displayId, in Surface surface, float cursorX, float cursorY) = 12;
+    String installPackages(in ParcelFileDescriptor[] fds, in String[] names, String arguments) = 13;
 }

@@ -9,6 +9,7 @@ import app.hermes.companion.domain.DeviceLanePolicy
 import app.hermes.companion.domain.CompactTree
 import app.hermes.companion.domain.SwipeSpec
 import app.hermes.companion.device.AccessibilitySettingsToggle
+import app.hermes.hands.engine.InstallFailure
 import app.hermes.hands.engine.ShizukuController
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -63,6 +64,16 @@ class HandsRuntime(
 ) {
     val tokens = ClientTokens(context)
     val remotePairing = RemotePairing(tokens::issue)
+    val installHistory = HandsInstallHistory(context)
+    internal val appInstaller by lazy {
+        HandsAppInstaller(
+            context = context,
+            requirePackageAllowed = ::requirePackageAllowed,
+            targetIsAgent = { state.value.target == "agent" },
+            wallClock = { wallClock() },
+        )
+    }
+    internal var sourceResolver: AppSourceResolver = AppSourceResolver()
     private val preferences = context.getSharedPreferences("hands.settings", Context.MODE_PRIVATE)
     private val _remoteAccess = MutableStateFlow(RemoteAccessState(
         autoStart = preferences.getBoolean("remote_enabled", true),
@@ -338,6 +349,7 @@ class HandsRuntime(
                 pair = remotePairing::request,
                 streamEvents = { reader, listener -> eventEngine.addClientStreamListener(reader.id, listener) },
                 stream = streamController::handleHttpStream,
+                uploadInstall = ::handleInstallUpload,
             )
             next.start()
             remoteServer = next
@@ -490,6 +502,7 @@ class HandsRuntime(
             ::command,
             streamEvents = { reader, listener -> eventEngine.addClientStreamListener(reader.id, listener) },
             stream = streamController::handleHttpStream,
+            uploadInstall = ::handleInstallUpload,
         )
         next.start()
         server = next
@@ -573,7 +586,13 @@ class HandsRuntime(
      * a newer install never removes another install's copy.
      */
     internal fun sweepStagedApks(maxAgeMs: Long = STAGED_APK_MAX_AGE_MS) {
-        stagedApkDir.listFiles()?.forEach { if (wallClock() - it.lastModified() > maxAgeMs) it.delete() }
+        stagedApkDir.listFiles()?.forEach { entry ->
+            if (entry.name == "uploads") {
+                entry.listFiles()?.forEach { if (wallClock() - it.lastModified() > maxAgeMs) it.deleteRecursively() }
+            } else if (wallClock() - entry.lastModified() > maxAgeMs) {
+                entry.deleteRecursively()
+            }
+        }
     }
 
     /**
@@ -629,10 +648,16 @@ class HandsRuntime(
             }
             "device.apps.install" -> {
                 args.optString("package").takeIf { it.isNotBlank() }?.let(::requirePackageAllowed)
+                args.optString("fdroid_package").takeIf { it.isNotBlank() }?.let(::requirePackageAllowed)
                 val path = args.optString("path")
+                val extraPaths = buildList {
+                    val arr = args.optJSONArray("paths")
+                    if (arr != null) for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotBlank() }?.let(::add)
+                }
                 if (shizukuBound) {
                     check(serviceEnforcesGuard()) { "guard_unavailable" }
                     if (path.isNotBlank()) apkPackage(path)?.let(::requirePackageAllowed)
+                    extraPaths.forEach { p -> apkPackage(p)?.let(::requirePackageAllowed) }
                     return JSONObject(args.toString()).put("deny_packages", JSONArray(packageDenyRules()))
                 }
                 if (path.isNotBlank()) {
@@ -652,6 +677,63 @@ class HandsRuntime(
     }
 
     fun leaseRemainingSeconds(): Long = lease.remainingSeconds()
+
+    fun appInstallStatus(): JSONObject {
+        val bound = shizuku.status.value.bound
+        val unknownSources = runCatching { context.packageManager.canRequestPackageInstalls() }.getOrDefault(false)
+        val mode = when {
+            bound -> "shizuku_session"
+            unknownSources -> "package_installer"
+            else -> "needs_setup"
+        }
+        return JSONObject()
+            .put("ready", bound || unknownSources)
+            .put("silent_available", bound)
+            .put("silent_updates_available", bound || unknownSources)
+            .put("mode", mode)
+            .put("unknown_sources_granted", unknownSources)
+            .put("supported_formats", JSONArray(listOf("apk", "apks", "xapk", "apkm", "split_apks")))
+            .put("supported_sources", JSONArray(listOf("path", "paths", "url", "urls", "upload", "fdroid", "github", "play_store")))
+            .put("upload_path", "/v1/install/upload")
+            .put("max_upload_bytes", HandsAppInstaller.MAX_UPLOAD_BYTES)
+    }
+
+    internal fun handleInstallUpload(
+        client: ClientTokens.Client,
+        headers: Map<String, String>,
+        input: java.io.InputStream,
+        contentLength: Long,
+    ): JSONObject {
+        if (tokens.clients().none { it.id == client.id }) return error("unauthorized", "This client has been revoked")
+        if (pairingBoundary.isProtected) return error("pairing_active", "Remote access is paused while a client is approved on this phone")
+        if (DevicePrivacy.active) return error("privacy_active", "Remote access is paused for private entry")
+        val controller = headers["x-hands-controller-id"].orEmpty()
+        val leaseId = headers["x-hands-lease-id"].orEmpty()
+        if (!controller.matches(Regex("[A-Za-z0-9_.:-]{1,128}"))) {
+            return error("bad_args", "X-Hands-Controller-Id header is required")
+        }
+        if (leaseId.isBlank()) {
+            return error("disarmed", "X-Hands-Lease-Id header is required")
+        }
+        return try {
+            lease.require("${client.id}:$controller", leaseId)
+            val staged = appInstaller.stageUpload(
+                rawFilename = headers["x-hands-filename"],
+                input = input,
+                declaredLength = contentLength,
+                expectedSha256 = headers["x-hands-sha256"],
+            )
+            ok(
+                JSONObject()
+                    .put("upload_id", staged.id)
+                    .put("filename", staged.originalFilename)
+                    .put("bytes", staged.bytes)
+                    .put("sha256", staged.sha256),
+            )
+        } catch (t: Exception) {
+            failure(t)
+        }
+    }
 
     fun status(): JSONObject {
         refresh()
@@ -683,6 +765,7 @@ class HandsRuntime(
             .put("lanes", if (screenReady) "l0+l1" else "l0")
             .put("agent_screen", JSONObject().put("active", st.displayId > 0).put("display_id", st.displayId))
             .put("stream", streamController.statusJson())
+            .put("app_install", appInstallStatus())
             .put("shizuku", JSONObject().put("installed", engine.installed).put("running", engine.running)
                 .put("permission_granted", engine.permissionGranted).put("bound", engine.bound).put("message", engine.message)))
     }
@@ -956,7 +1039,8 @@ class HandsRuntime(
                     require(cmd.isNotBlank()) { "bad_args" }
                     shizuku.execute("device.shell.exec", args, 0)
                 }
-                action == "device.apps.install" || action == "device.apps.uninstall" -> runPackageAction(
+                action == "device.apps.install" -> executeAppInstall(client, args) { executionPermit() }
+                action == "device.apps.uninstall" -> runPackageAction(
                     action, args, { shizuku.status.value.bound }, { shizuku.packageGuardCapable() },
                     { checked -> shizuku.execute(action, checked, 0) },
                     { checked -> checkNotNull(deviceTools.execute(action, checked) { executionPermit() }) })
@@ -1332,6 +1416,11 @@ class HandsRuntime(
             "device.power.thermal", "device.thermal" -> JSONObject(SystemToolbox.thermal(context))
             "device.telemetry" -> HandsTelemetry.collect(context, this, args.optBoolean("include_media", true), args.optBoolean("include_notifications", true))
             "device.gates.get" -> HandsGates.get(context, this)
+            "device.apps.install_history" -> {
+                val limit = args.optInt("limit", 20).coerceIn(1, HandsInstallHistory.DEFAULT_MAX_ENTRIES)
+                val items = installHistory.toJsonArray(limit)
+                JSONObject().put("history", items).put("count", items.length())
+            }
             "device.stream.status" -> streamController.statusJson()
             "device.power.wake" -> {
                 val pm = context.getSystemService(android.os.PowerManager::class.java)
@@ -1376,7 +1465,230 @@ class HandsRuntime(
         return ok(value)
     }
 
+    private fun executeAppInstall(
+        client: ClientTokens.Client,
+        args: JSONObject,
+        requirePermit: () -> Unit,
+    ): JSONObject {
+        val sourceHint = args.optString("source").trim().lowercase()
+        val fdroidPkg = args.optString("fdroid_package").trim().ifEmpty {
+            if (sourceHint == "fdroid") args.optString("package").trim() else ""
+        }
+        val githubRepo = args.optString("github_repo").trim()
+        val uploadIds = collectStringList(args, "upload_id", "upload_ids")
+        val rawPaths = collectStringList(args, "path", "paths")
+        val rawUrls = collectStringList(args, "url", "urls")
+        val pkgArg = args.optString("package").trim()
+        val effectiveSource = when {
+            uploadIds.isNotEmpty() -> "upload"
+            fdroidPkg.isNotEmpty() -> "fdroid"
+            githubRepo.isNotEmpty() -> "github"
+            rawUrls.isNotEmpty() -> "url"
+            rawPaths.isNotEmpty() -> "path"
+            pkgArg.isNotEmpty() -> "play_store"
+            else -> sourceHint.ifEmpty { "unknown" }
+        }
+
+        var failedResponse: JSONObject? = null
+        val response: JSONObject? = try {
+            dispatchAppInstall(
+                args = args,
+                fdroidPkg = fdroidPkg,
+                githubRepo = githubRepo,
+                uploadIds = uploadIds,
+                rawPaths = rawPaths,
+                rawUrls = rawUrls,
+                pkgArg = pkgArg,
+                effectiveSource = effectiveSource,
+                requirePermit = requirePermit,
+            )
+        } catch (t: Exception) {
+            val err = failure(t)
+            val errObj = err.optJSONObject("error")
+            installHistory.record(
+                InstallHistoryEntry(
+                    timestampMs = wallClock(),
+                    packageName = pkgArg.ifBlank { fdroidPkg.ifBlank { githubRepo } },
+                    source = effectiveSource,
+                    mode = if (shizuku.status.value.bound) "shizuku_session" else "package_installer",
+                    clientLabel = client.label,
+                    success = false,
+                    silent = false,
+                    errorCode = errObj?.optString("code"),
+                    errorMessage = errObj?.optString("message"),
+                ),
+            )
+            failedResponse = err
+            null
+        }
+        if (failedResponse != null || response == null) return failedResponse ?: error("action_failed", "Install failed")
+
+        val okFlag = response.optBoolean("ok", false)
+        val resObj = response.optJSONObject("result")
+        val errObj = response.optJSONObject("error")
+        val pkg = resObj?.optString("package").orEmpty().ifBlank { pkgArg.ifBlank { fdroidPkg } }
+        val appLabel = if (okFlag && pkg.isNotBlank()) resolveInstalledAppLabel(pkg) else ""
+        if (okFlag && resObj != null && appLabel.isNotBlank() && !resObj.has("app_label")) {
+            resObj.put("app_label", appLabel)
+        }
+        installHistory.record(
+            InstallHistoryEntry(
+                timestampMs = wallClock(),
+                packageName = pkg,
+                appLabel = appLabel,
+                versionName = resObj?.optString("version_name").orEmpty(),
+                versionCode = resObj?.optLong("version_code", 0L) ?: 0L,
+                source = resObj?.optString("source").orEmpty().ifBlank { effectiveSource },
+                mode = resObj?.optString("mode").orEmpty().ifBlank {
+                    if (shizuku.status.value.bound) "shizuku_session" else "package_installer"
+                },
+                clientLabel = client.label,
+                success = okFlag && (resObj?.optBoolean("installed", false) == true || resObj?.optBoolean("opened_store", false) == true),
+                silent = resObj?.optBoolean("silent", false) == true,
+                splitCount = resObj?.optInt("split_count", 0) ?: 0,
+                errorCode = if (okFlag) null else errObj?.optString("code"),
+                errorMessage = if (okFlag) null else errObj?.optString("message"),
+            ),
+        )
+        return response
+    }
+
+    private fun dispatchAppInstall(
+        args: JSONObject,
+        fdroidPkg: String,
+        githubRepo: String,
+        uploadIds: List<String>,
+        rawPaths: List<String>,
+        rawUrls: List<String>,
+        pkgArg: String,
+        effectiveSource: String,
+        requirePermit: () -> Unit,
+    ): JSONObject {
+        if (uploadIds.isNotEmpty()) {
+            val uploads = appInstaller.resolveUploads(uploadIds)
+            try {
+                if (shizuku.status.value.bound) {
+                    check(shizuku.installSessionCapable()) { "guard_unavailable" }
+                    val checked = JSONObject(args.toString())
+                        .put("deny_packages", JSONArray(packageDenyRules()))
+                        .put("source", "upload")
+                    return shizuku.installPackages(uploads, checked)
+                }
+                return ok(appInstaller.installViaSession(uploads.map { it.first }, args, "upload"))
+            } finally {
+                appInstaller.deleteUploads(uploads.map { it.first })
+            }
+        }
+        if (fdroidPkg.isNotEmpty() || githubRepo.isNotEmpty()) {
+            if (fdroidPkg.isNotEmpty()) requirePackageAllowed(fdroidPkg)
+            val resolved = if (fdroidPkg.isNotEmpty()) {
+                sourceResolver.resolveFdroid(
+                    packageName = fdroidPkg,
+                    repoUrl = args.optString("repo_url").takeIf { it.isNotBlank() },
+                    versionCode = if (args.has("version_code")) args.optLong("version_code") else null,
+                )
+            } else {
+                sourceResolver.resolveGithubRelease(
+                    repo = githubRepo,
+                    releaseTag = args.optString("release_tag").takeIf { it.isNotBlank() },
+                    assetPattern = args.optString("asset_pattern").takeIf { it.isNotBlank() },
+                )
+            }
+            val enriched = JSONObject(args.toString())
+                .put("url", resolved.url)
+                .put("source", resolved.source)
+            if (!enriched.has("sha256") && !resolved.expectedSha256.isNullOrBlank()) {
+                enriched.put("sha256", resolved.expectedSha256)
+            }
+            if (shizuku.status.value.bound) {
+                check(shizuku.packageGuardCapable()) { "guard_unavailable" }
+                enriched.put("deny_packages", JSONArray(packageDenyRules()))
+                return shizuku.execute("device.apps.install", enriched, 0).also { reply ->
+                    if (reply.optBoolean("ok")) {
+                        reply.optJSONObject("result")?.put("resolved_url", resolved.url)
+                    }
+                }
+            }
+            val (sessionDir, staged) = appInstaller.preparePrivateFiles(
+                localPaths = emptyList(),
+                urls = listOf(resolved.url),
+                uploadFiles = emptyList(),
+                expectedSha256 = enriched.optString("sha256").takeIf { it.isNotBlank() },
+            )
+            return try {
+                ok(
+                    appInstaller.installViaSession(staged.map { it.first }, enriched, resolved.source)
+                        .put("resolved_url", resolved.url),
+                )
+            } finally {
+                sessionDir.deleteRecursively()
+            }
+        }
+        if (rawPaths.isNotEmpty() || rawUrls.isNotEmpty()) {
+            if (shizuku.status.value.bound) {
+                return runPackageAction(
+                    "device.apps.install",
+                    args,
+                    { shizuku.status.value.bound },
+                    { shizuku.packageGuardCapable() },
+                    { checked -> shizuku.execute("device.apps.install", checked, 0) },
+                    { checked -> checkNotNull(deviceTools.execute("device.apps.install", checked, requirePermit)) },
+                )
+            }
+            val (sessionDir, staged) = appInstaller.preparePrivateFiles(
+                localPaths = rawPaths,
+                urls = rawUrls,
+                uploadFiles = emptyList(),
+                expectedSha256 = args.optString("sha256").takeIf { it.isNotBlank() },
+            )
+            return try {
+                ok(appInstaller.installViaSession(staged.map { it.first }, args, effectiveSource))
+            } finally {
+                sessionDir.deleteRecursively()
+            }
+        }
+        if (pkgArg.isNotEmpty()) {
+            requirePackageAllowed(pkgArg)
+            if (shizuku.status.value.bound) {
+                check(shizuku.packageGuardCapable()) { "guard_unavailable" }
+                val checked = JSONObject(args.toString())
+                    .put("deny_packages", JSONArray(packageDenyRules()))
+                val st = state.value
+                val disp = when (st.target) {
+                    "agent" -> st.displayId.takeIf { it > 0 } ?: 0
+                    "auto" -> if (st.displayId > 0 && (isLocked() || !isScreenOn() || !accessibilityReady())) st.displayId else 0
+                    else -> 0
+                }
+                return shizuku.execute("device.apps.install", checked, disp)
+            }
+            return checkNotNull(deviceTools.execute("device.apps.install", args, requirePermit))
+        }
+        throw InstallFailure(
+            "invalid_arguments",
+            "Supply path, paths, url, urls, upload_id, upload_ids, fdroid_package, github_repo, or package",
+        )
+    }
+
+    private fun resolveInstalledAppLabel(pkg: String): String = runCatching {
+        val pm = context.packageManager
+        val appInfo = pm.getApplicationInfo(pkg, 0)
+        pm.getApplicationLabel(appInfo).toString().take(120)
+    }.getOrDefault("")
+
+    private fun collectStringList(args: JSONObject, singleKey: String, arrayKey: String): List<String> {
+        val out = mutableListOf<String>()
+        args.optString(singleKey).takeIf { it.isNotBlank() }?.let { out += it.trim() }
+        val arr = args.optJSONArray(arrayKey)
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                arr.optString(i).takeIf { it.isNotBlank() }?.let { out += it.trim() }
+            }
+        }
+        return out
+    }
+
     private fun failure(t: Exception): JSONObject {
+        if (t is InstallFailure) return error(t.code, t.message)
         val rawMsg = t.message
         if (rawMsg?.startsWith("permission_missing:") == true) {
             val perm = rawMsg.removePrefix("permission_missing:")
@@ -1484,7 +1796,7 @@ class HandsRuntime(
         private val PASSIVE_ACTIONS = setOf("device.display.brightness.get", "device.device.info", "device.audio.volume.get",
             "device.media.sessions", "device.media.now_playing", "device.notifications.nls", "device.power.battery", "device.battery",
             "device.power.state", "device.power.thermal", "device.thermal",
-            "device.telemetry", "device.gates.get", "device.stream.status", "device.power.wake", "device.keyguard.dismiss", "device.shizuku.connect")
+            "device.telemetry", "device.gates.get", "device.stream.status", "device.power.wake", "device.keyguard.dismiss", "device.shizuku.connect", "device.apps.install_history")
         private val RECORDER_ACTIONS = setOf(
             "device.recorder.status",
             "device.recorder.transcripts.list",
@@ -1518,6 +1830,6 @@ class HandsRuntime(
             "device.media.now_playing", "device.media.control", "device.clipboard.get", "device.clipboard.set",
             "device.notifications.nls", "device.display.brightness.get", "device.display.brightness.set",
             "device.power.battery", "device.battery", "device.power.state", "device.power.thermal", "device.thermal", "device.wait", "device.display.keep_awake",
-            "device.telemetry", "device.gates.get", "device.gates.set", "device.shell.exec", "device.power.wake", "device.keyguard.dismiss", "device.shizuku.connect")
+            "device.telemetry", "device.gates.get", "device.gates.set", "device.shell.exec", "device.power.wake", "device.keyguard.dismiss", "device.shizuku.connect", "device.apps.install_history")
     }
 }

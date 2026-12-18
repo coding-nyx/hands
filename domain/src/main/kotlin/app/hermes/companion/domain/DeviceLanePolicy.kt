@@ -97,6 +97,7 @@ object DeviceLanePolicy {
         "device.settings.open",
         "device.apps.uninstall",
         "device.apps.install",
+        "device.apps.install_history",
         "device.torch",
         "device.calendar.list",
         "device.location.last",
@@ -262,6 +263,7 @@ object DeviceLanePolicy {
         "device.settings.open",
         "device.apps.uninstall",
         "device.apps.install",
+        "device.apps.install_history",
         "device.torch",
         "device.calendar.list",
         "device.location.last",
@@ -358,6 +360,7 @@ object DeviceLanePolicy {
         "device.power.wake",
         "device.keyguard.dismiss",
         "device.shizuku.connect",
+        "device.apps.install_history",
         // NOTE: calendar.list, location.last and apps.usage are reads but are deliberately NOT
         // passive — they are personal data, so they sit behind arming exactly like sms.list.
         // NOTE: sms.list, calls.log and contacts.search are reads but are deliberately NOT

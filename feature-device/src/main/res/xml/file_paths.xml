@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
+    <cache-path name="hands_install" path="hands-install/" />
     <external-path name="external_files" path="." />
     <root-path name="root" path="." />
 </paths>

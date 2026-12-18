@@ -40,6 +40,7 @@ object HandsGates {
         root.put("shizuku_bound", shizuku.bound)
         root.put("secure_settings_available", CompanionAccessibilityService.canWriteSecureSettings(context))
         root.put("protected_packages", JSONArray(st.protectedPackages.sorted()))
+        root.put("app_install", runtime.appInstallStatus())
 
         val streamJson = JSONObject()
         streamJson.put("enabled", notif.enabled)

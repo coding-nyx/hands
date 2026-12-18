@@ -111,6 +111,7 @@ class MainActivity : ComponentActivity() {
             val notificationSharing by runtime.notifications.state.collectAsStateWithLifecycle()
             val privacyActive by DevicePrivacy.activeFlow.collectAsStateWithLifecycle()
             val webhookDestinations by runtime.webhookDestinations.collectAsStateWithLifecycle()
+            val installHistory by runtime.installHistory.state.collectAsStateWithLifecycle()
             val destination by requestedTab.collectAsStateWithLifecycle()
             var token by remember { mutableStateOf<Pair<String, String>?>(null) }
             LaunchedEffect(authorization) {
@@ -232,6 +233,21 @@ class MainActivity : ComponentActivity() {
                     onAllowWebhook = { destination -> act { runtime.allowWebhookDestination(destination) } },
                     onRemoveWebhook = { destination -> act { runtime.removeWebhookDestination(destination) } },
                     onStopStream = runtime::stopStream,
+                    installHistory = installHistory,
+                    onInstallPermission = { permissions.request("install_packages") },
+                    onClearInstallHistory = { runtime.installHistory.clear() },
+                    onOpenInstalledApp = { pkg ->
+                        act {
+                            val launch = packageManager.getLaunchIntentForPackage(pkg)
+                                ?: throw IllegalStateException("App $pkg cannot be launched.")
+                            startActivity(launch)
+                        }
+                    },
+                    onUninstallApp = { pkg ->
+                        act {
+                            startActivity(Intent(Intent.ACTION_DELETE, Uri.parse("package:$pkg")))
+                        }
+                    },
                 )
 
                 if (pairing.open || pairing.pending != null) {
@@ -395,6 +411,7 @@ private fun permissionSymbol(id: String): String = when (id) {
     "calendar" -> "schedule"
     "location" -> "turn_right"
     "files" -> "folder"
+    "install_packages" -> "smartphone"
     "notifications" -> "notifications"
     "usage" -> "bar_chart"
     "dnd" -> "do_not_disturb_on"
@@ -413,6 +430,18 @@ private fun shizukuValue(engine: ShizukuStatus): String = when {
     !engine.permissionGranted -> "Not allowed"
     engine.bound -> "Connected"
     else -> "Allowed"
+}
+
+private fun formatRelativeInstallTime(timestampMs: Long): String {
+    if (timestampMs <= 0L) return ""
+    val diffMs = (System.currentTimeMillis() - timestampMs).coerceAtLeast(0L)
+    val mins = diffMs / 60_000L
+    return when {
+        mins < 1L -> "just now"
+        mins < 60L -> "${mins}m ago"
+        mins < 24L * 60L -> "${mins / 60L}h ago"
+        else -> "${mins / (24L * 60L)}d ago"
+    }
 }
 
 @Composable
@@ -466,6 +495,11 @@ fun HandsScreen(
     onAllowWebhook: (String) -> Unit = {},
     onRemoveWebhook: (String) -> Unit = {},
     onStopStream: () -> Unit = {},
+    installHistory: List<InstallHistoryEntry> = emptyList(),
+    onInstallPermission: () -> Unit = {},
+    onClearInstallHistory: () -> Unit = {},
+    onOpenInstalledApp: (String) -> Unit = {},
+    onUninstallApp: (String) -> Unit = {},
 ) {
     @Suppress("UNUSED_VARIABLE")
     val ignoredAllow = onAllow
@@ -510,7 +544,8 @@ fun HandsScreen(
             when (tab) {
                 0 -> ControlTab(state, engine, permissions, privacyActive, onStart, onStopService, onDisarm, onStopStream, onBackend,
                     onTarget, onShizuku, onOpenShizuku, onOverlay, onNotifications, onStartScreen, onProtect,
-                    onPrivateEntry, onAccessibilityToggle, onAlwaysOn, onUnattendedRearm, onBatteryOptimization)
+                    onPrivateEntry, onAccessibilityToggle, onAlwaysOn, onUnattendedRearm, onBatteryOptimization,
+                    installHistory, onInstallPermission, onClearInstallHistory, onOpenInstalledApp, onUninstallApp)
                 1 -> ClientsTab(state, clients, remote, onRemote, onPair, onCopyFingerprint, onCreateToken, onRevokeClient, onRevoke)
                 2 -> AccessTab(permissions, onPermission, onRefreshPermissions, onCopySecureGrant, onAccessibilityToggle)
                 else -> AlertsTab(state, notificationSharing, permissions, onNotificationSharing, onStopSharing, onPermission,
@@ -544,8 +579,14 @@ private fun ControlTab(
     onAlwaysOn: (Boolean) -> Unit,
     onUnattendedRearm: (Boolean) -> Unit,
     onBatteryOptimization: () -> Unit,
+    installHistory: List<InstallHistoryEntry>,
+    onInstallPermission: () -> Unit,
+    onClearInstallHistory: () -> Unit,
+    onOpenInstalledApp: (String) -> Unit,
+    onUninstallApp: (String) -> Unit,
 ) {
     var protectDraft by remember(state.protectedPackages) { mutableStateOf(state.protectedPackages.joinToString("\n")) }
+    var showAllInstalls by remember { mutableStateOf(false) }
     fun granted(id: String) = permissions.firstOrNull { it.id == id }?.granted == true
 
     GroupedSection("Session") {
@@ -679,6 +720,114 @@ private fun ControlTab(
         ) {
             Text("Accessibility", style = CompanionType.RowTitle, modifier = Modifier.weight(1f))
             AccessibilitySwitch(granted("accessibility"), onAccessibilityToggle)
+        }
+    }
+
+    GroupedSection("App installation") {
+        val unknownAppsAllowed = granted("install_packages")
+        val readinessValue = when {
+            engine.bound -> "Silent"
+            unknownAppsAllowed -> "Updates only"
+            else -> "Needs setup"
+        }
+        val readinessSummary = when {
+            engine.bound -> "Agents can silently install APKs, split bundles, F-Droid, and GitHub releases via Shizuku."
+            unknownAppsAllowed -> "Silent updates for Hands-installed apps. Connect Shizuku for unattended first-time installs."
+            else -> "Connect Shizuku for silent installs, or allow Install unknown apps."
+        }
+        PreferenceRow(
+            "Install readiness",
+            summary = readinessSummary,
+            value = readinessValue,
+            onClick = when {
+                engine.bound -> onOpenShizuku
+                engine.running && !engine.permissionGranted -> onShizuku
+                !unknownAppsAllowed -> onInstallPermission
+                else -> onOpenShizuku
+            },
+            modifier = Modifier.testTag("hands.install.readiness"),
+        )
+        PreferenceRow(
+            "Install unknown apps",
+            summary = "Fallback installer permission when Shizuku is disconnected.",
+            value = if (unknownAppsAllowed) "Allowed" else "Allow",
+            onClick = onInstallPermission,
+            modifier = Modifier.testTag("hands.install.unknown_apps"),
+        )
+        HorizontalDivider(color = CompanionColor.Line)
+        GroupBody(verticalSpacing = CompanionSpace.Sm) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Recent installs", style = CompanionType.RowTitle)
+                if (installHistory.isNotEmpty()) {
+                    ActionButton("Clear", onClearInstallHistory, Modifier.testTag("hands.install.history.clear"), ActionKind.TERTIARY)
+                }
+            }
+            if (installHistory.isEmpty()) {
+                Text("No agent installs recorded yet.", style = CompanionType.Meta, modifier = Modifier.testTag("hands.install.history.empty"))
+            } else {
+                val visible = if (showAllInstalls) installHistory else installHistory.take(5)
+                visible.forEachIndexed { index, entry ->
+                    if (index > 0) HorizontalDivider(color = CompanionColor.Line)
+                    Column(
+                        Modifier.fillMaxWidth().padding(vertical = CompanionSpace.Xs),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                entry.appLabel.ifBlank { entry.packageName.ifBlank { "Unknown app" } },
+                                style = CompanionType.BodyEmphasis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                when {
+                                    entry.success && entry.silent -> "Installed · silent"
+                                    entry.success -> "Installed"
+                                    entry.mode == "package_installer_prompt" -> "Waiting"
+                                    else -> "Failed"
+                                },
+                                style = CompanionType.Meta,
+                                color = if (entry.success) CompanionColor.Signal else CompanionColor.Danger,
+                            )
+                        }
+                        val metaParts = buildList {
+                            if (entry.packageName.isNotBlank() && entry.packageName != entry.appLabel) add(entry.packageName)
+                            if (entry.versionName.isNotBlank()) add("v${entry.versionName}")
+                            if (entry.splitCount > 1) add("${entry.splitCount} splits")
+                            if (entry.source.isNotBlank()) add(entry.source)
+                            if (entry.clientLabel.isNotBlank()) add(entry.clientLabel)
+                            add(formatRelativeInstallTime(entry.timestampMs))
+                        }
+                        Text(metaParts.joinToString(" · "), style = CompanionType.Meta)
+                        if (!entry.success && !entry.errorMessage.isNullOrBlank()) {
+                            Text(entry.errorMessage, style = CompanionType.Caption, color = CompanionColor.Danger)
+                        }
+                        if (entry.success && entry.packageName.isNotBlank()) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(CompanionSpace.Sm),
+                                verticalArrangement = Arrangement.spacedBy(CompanionSpace.Xs),
+                            ) {
+                                ActionButton("Open", { onOpenInstalledApp(entry.packageName) }, kind = ActionKind.SECONDARY)
+                                ActionButton("Uninstall", { onUninstallApp(entry.packageName) }, kind = ActionKind.TERTIARY)
+                            }
+                        }
+                    }
+                }
+                if (installHistory.size > 5) {
+                    ActionButton(
+                        if (showAllInstalls) "Show less" else "Show all (${installHistory.size})",
+                        { showAllInstalls = !showAllInstalls },
+                        kind = ActionKind.TERTIARY,
+                    )
+                }
+            }
         }
     }
 

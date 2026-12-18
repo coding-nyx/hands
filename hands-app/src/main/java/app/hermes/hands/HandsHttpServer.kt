@@ -26,6 +26,8 @@ class HandsHttpServer(
     /** Subscribes one authenticated client to the event stream and returns the unsubscribe. Events are filtered per client by the owner. */
     private val streamEvents: ((ClientTokens.Client, (JSONObject) -> Unit) -> () -> Unit)? = null,
     private val stream: ((ClientTokens.Client, Map<String, String>, java.io.InputStream, Socket) -> Unit)? = null,
+    /** Streams an authenticated binary APK/bundle upload directly into private install staging. */
+    private val uploadInstall: ((ClientTokens.Client, Map<String, String>, java.io.InputStream, Long) -> JSONObject)? = null,
 ) : AutoCloseable {
     @Volatile private var socket: ServerSocket? = null
     @Volatile private var closed = false
@@ -111,12 +113,22 @@ class HandsHttpServer(
                 respond(client, 403, error("forbidden", "Use the selected endpoint authority and port")); return
             }
             require("expect" !in headers) { "Expect/continue is not supported" }
-            val bodyLength = headers["content-length"]?.let {
-                require(it.matches(Regex("[0-9]{1,6}")))
-                it.toInt()
-            } ?: 0
-            require(bodyLength in 0..393216)
+            val rawTarget = request[1]
+            val pathOnly = rawTarget.substringBefore('?')
             val isPair = remoteIdentity != null && pair != null && request[0] == "POST" && request[1] == "/v1/pair"
+            val isUpload = uploadInstall != null && request[0] == "POST" && pathOnly == "/v1/install/upload"
+            val uploadLength = if (isUpload) {
+                val rawLen = headers["content-length"]
+                require(rawLen != null && rawLen.matches(Regex("[0-9]{1,10}")))
+                rawLen.toLong().also { require(it in 1L..HandsAppInstaller.MAX_UPLOAD_BYTES) }
+            } else 0L
+            val bodyLength = if (!isUpload) {
+                headers["content-length"]?.let {
+                    require(it.matches(Regex("[0-9]{1,6}")))
+                    it.toInt()
+                } ?: 0
+            } else 0
+            if (!isUpload) require(bodyLength in 0..393216)
             var bearer = ""
             val identity = if (!isPair) {
                 val auth = headers["authorization"].orEmpty()
@@ -125,6 +137,17 @@ class HandsHttpServer(
                 if (found == null) { respond(client, 401, error("unauthorized", "A valid client token is required")); return }
                 found
             } else null
+
+            if (isUpload) {
+                val ct = headers["content-type"]?.substringBefore(';')?.trim().orEmpty()
+                require(ct.equals("application/octet-stream", true) || ct.equals("application/vnd.android.package-archive", true))
+                readDeadline.cancel(false)
+                client.soTimeout = 30_000
+                responseDeadline = deadlines.schedule({ runCatching { client.close() } }, 305L, TimeUnit.SECONDS)
+                val result = checkNotNull(uploadInstall).invoke(checkNotNull(identity), headers, input, uploadLength)
+                respond(client, 200, result)
+                return
+            }
 
             fun jsonBody(limit: Int): JSONObject {
                 require(bodyLength in 1..limit)
@@ -140,8 +163,6 @@ class HandsHttpServer(
                 return json
             }
 
-            val rawTarget = request[1]
-            val pathOnly = rawTarget.substringBefore('?')
             val isStream = stream != null && request[0] == "GET" && pathOnly == "/v1/stream" && bodyLength == 0
             if (isStream) {
                 readDeadline.cancel(false)
@@ -179,6 +200,7 @@ class HandsHttpServer(
             val responseSeconds = when {
                 isPair -> 65L
                 body?.optString("action") == "device.files" -> 125L
+                body?.optString("action") == "device.apps.install" -> 305L
                 body?.optString("action")?.startsWith("device.recorder.") == true -> 65L
                 body?.optString("action") == "device.voice.speak" ->
                     ((body.optJSONObject("arguments")?.optLong("wait_ms", 0) ?: 0).coerceIn(0, 120_000) / 1000 + 5).coerceAtLeast(30)

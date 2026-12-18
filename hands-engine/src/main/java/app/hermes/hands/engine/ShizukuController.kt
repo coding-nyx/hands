@@ -6,8 +6,10 @@ import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.os.IBinder
 import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.Surface
+import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONObject
@@ -254,6 +256,37 @@ class ShizukuController(
     fun packageGuardCapable(): Boolean {
         workerOnly()
         return runCatching { JSONObject(requireService().status()).optInt("package_guard", 0) >= PackageDenyRules.GUARD_VERSION }.getOrDefault(false)
+    }
+
+    /** True when the bound service supports Binder ParcelFileDescriptor multi-APK session installs. */
+    fun installSessionCapable(): Boolean {
+        workerOnly()
+        return runCatching {
+            val st = JSONObject(requireService().status())
+            st.optInt("package_guard", 0) >= PackageDenyRules.GUARD_VERSION && st.optBoolean("install_session", false)
+        }.getOrDefault(false)
+    }
+
+    /** Streams private app-staged APK/bundle files over Binder FDs to the privileged Shizuku installer. */
+    fun installPackages(files: List<Pair<File, String>>, arguments: JSONObject): JSONObject {
+        workerOnly()
+        val fds = mutableListOf<ParcelFileDescriptor>()
+        return try {
+            val names = Array(files.size) { files[it].second }
+            for ((file, _) in files) {
+                fds += ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+            }
+            JSONObject(requireService().installPackages(fds.toTypedArray(), names, arguments.toString()))
+        } catch (error: Exception) {
+            JSONObject().put("ok", false).put(
+                "error",
+                JSONObject()
+                    .put("code", "shizuku_unavailable")
+                    .put("message", "Shizuku backend disconnected during app install"),
+            )
+        } finally {
+            fds.forEach { runCatching { it.close() } }
+        }
     }
 
     private fun requireService(): IHandsService = checkNotNull(service) { "shizuku_not_connected" }

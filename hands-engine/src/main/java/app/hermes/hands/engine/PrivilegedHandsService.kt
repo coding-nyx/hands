@@ -16,6 +16,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.os.Process
 import android.os.SystemClock
 import android.view.InputDevice
@@ -56,6 +57,12 @@ class PrivilegedHandsService @Keep constructor(context: Context) : IHandsService
     private val privateValues = PrivateValues()
     @Volatile private var privateTarget: PrivateTarget? = null
     private val directInput = DirectInputInjector()
+    private val apkInstaller by lazy {
+        PrivilegedApkInstaller(
+            inspectArchive = PrivilegedApkInstaller.defaultInspector(shellContext),
+            runner = PrivilegedApkInstaller.DefaultProcessRunner { activeProcess = it },
+        )
+    }
     private val agentDisplayId = java.util.concurrent.atomic.AtomicInteger(-1)
     private val cursorFillPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
         color = android.graphics.Color.rgb(0, 229, 195)
@@ -92,6 +99,7 @@ class PrivilegedHandsService @Keep constructor(context: Context) : IHandsService
         JSONObject().put("uid", Process.myUid()).put("sdk_int", Build.VERSION.SDK_INT)
             .put("agent_screen_supported", Build.VERSION.SDK_INT >= 34)
             .put("package_guard", PackageDenyRules.GUARD_VERSION)
+            .put("install_session", true)
             .put("agent_display_id", agentDisplay?.display?.displayId ?: JSONObject.NULL).toString()
     }
 
@@ -426,56 +434,49 @@ class PrivilegedHandsService @Keep constructor(context: Context) : IHandsService
             }
             val result = when (action) {
                 "device.apps.install" -> {
-                    val rawPath = args.optString("path")
-                    val url = args.optString("url")
-                    if (rawPath.isBlank() && url.isBlank()) {
-                        throw Failure("invalid_arguments", "Supply either path or url to the APK")
-                    }
-                    // Fail closed: Hands always sends the list of packages that must never be installed over.
-                    val deny = PackageDenyRules.fromJson(args.optJSONArray("deny_packages"))
-                        ?: throw Failure("guard_required", "The install was refused because the protected-app list is missing")
-                    var staged: File? = null
-                    try {
-                        // Work on a private copy (a download is already one) so the file cannot change between the
-                        // package-name check and the install.
-                        val apkFile = File("/data/local/tmp", "install_${System.nanoTime()}.apk").also { staged = it }
-                        if (url.isNotBlank()) downloadUrlToFile(url, apkFile)
-                        else {
-                            val source = File(rawPath)
-                            if (!source.exists() || !source.isFile) throw Failure("file_not_found", "APK file does not exist at ${source.absolutePath}")
-                            source.copyTo(apkFile, overwrite = false)
+                    val hasPathsOrUrls = args.optString("path").isNotBlank() ||
+                        args.optString("url").isNotBlank() ||
+                        (args.optJSONArray("paths")?.length() ?: 0) > 0 ||
+                        (args.optJSONArray("urls")?.length() ?: 0) > 0
+                    val pkgOnly = args.optString("package").trim()
+                    if (!hasPathsOrUrls && pkgOnly.isNotBlank()) {
+                        val deny = PackageDenyRules.fromJson(args.optJSONArray("deny_packages"))
+                            ?: throw Failure("guard_required", "The install was refused because the protected-app list is missing")
+                        if (PackageDenyRules.matches(pkgOnly, deny)) {
+                            throw Failure("protected_package", "The target app is protected")
                         }
-                        if (!apkFile.exists() || !apkFile.isFile) throw Failure("file_not_found", "APK file does not exist")
-                        val inside = shellContext.packageManager.getPackageArchiveInfo(apkFile.absolutePath, 0)?.packageName
-                        if (inside.isNullOrBlank()) throw Failure("apk_unreadable", "The package name inside the APK could not be read")
-                        if (PackageDenyRules.matches(inside, deny)) throw Failure("protected_package", "The APK would replace a protected app")
-                        val grant = args.optBoolean("grant_permissions", true)
-                        val downgrade = args.optBoolean("allow_downgrade", true)
-                        val reinstall = args.optBoolean("reinstall", true)
-                        val cmd = buildList {
-                            add("/system/bin/pm")
-                            add("install")
-                            if (reinstall) add("-r")
-                            if (downgrade) add("-d")
-                            if (grant) add("-g")
-                            add(apkFile.absolutePath)
+                        val validPkg = EnginePolicy.packageName(pkgOnly)
+                        val storeDisplay = if (displayId > 0) displayId else 0
+                        if (storeDisplay > 0) target(storeDisplay)
+                        val marketUri = "market://details?id=$validPkg"
+                        val launchCmd = buildList {
+                            add("/system/bin/am")
+                            add("start")
+                            add("--user"); add("0")
+                            add("--display"); add(storeDisplay.toString())
+                            if (storeDisplay > 0) { add("--windowingMode"); add("1") }
+                            add("-a"); add("android.intent.action.VIEW")
+                            add("-d"); add(marketUri)
+                            add("-p"); add("com.android.vending")
                         }
-                        val output = command(cmd)
-                        if (!output.contains("Success")) {
-                            throw Failure("install_failed", "Installation failed: ${output.trim()}")
+                        val storeLaunched = runCatching { command(launchCmd); true }.getOrDefault(false)
+                        if (!storeLaunched) {
+                            command(listOf(
+                                "/system/bin/am", "start", "--user", "0", "--display", storeDisplay.toString(),
+                                "-a", "android.intent.action.VIEW", "-d", marketUri,
+                            ))
                         }
-                        val archiveInfo = shellContext.packageManager.getPackageArchiveInfo(apkFile.absolutePath, 0)
-                        val pkg = archiveInfo?.packageName.orEmpty()
-                        val ver = archiveInfo?.versionName.orEmpty()
-                        val code = archiveInfo?.let { androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(it) } ?: 0L
                         JSONObject()
-                            .put("installed", true)
-                            .put("package", pkg)
-                            .put("version_name", ver)
-                            .put("version_code", code)
-                            .put("output", output.trim())
-                    } finally {
-                        staged?.delete()
+                            .put("installed", false)
+                            .put("opened_store", true)
+                            .put("store", if (storeLaunched) "com.android.vending" else "market")
+                            .put("mode", "store_handoff")
+                            .put("package", validPkg)
+                            .put("display_id", storeDisplay)
+                            .put("needs_user", false)
+                            .put("hint", "Play Store listing opened on display $storeDisplay; use mobile_snapshot and mobile_click to tap Install if needed.")
+                    } else {
+                        apkInstaller.installFromArgs(args)
                     }
                 }
                 "device.apps.uninstall" -> {
@@ -655,6 +656,7 @@ class PrivilegedHandsService @Keep constructor(context: Context) : IHandsService
         } catch (error: Exception) {
             val code = when (error) {
                 is Failure -> error.code
+                is InstallFailure -> error.code
                 is SecurityException -> "permission_denied"
                 is IllegalArgumentException -> error.message?.takeIf { it.matches(Regex("[a-z_]+")) } ?: "invalid_arguments"
                 is IllegalStateException -> error.message?.takeIf { it.matches(Regex("[a-z_]+")) } ?: "shizuku_command_failed"
@@ -663,9 +665,43 @@ class PrivilegedHandsService @Keep constructor(context: Context) : IHandsService
             JSONObject().put("ok", false).put("error", JSONObject().put("code", code)
                 .put("message", when (error) {
                     is Failure -> error.message
+                    is InstallFailure -> error.message
                     else -> "The Shizuku action failed; obtain a fresh observation before continuing"
                 })).toString()
         } finally { commandEpoch = null }
+    }
+
+    override fun installPackages(
+        fds: Array<ParcelFileDescriptor>?,
+        names: Array<String>?,
+        arguments: String,
+    ): String = privileged {
+        try {
+            if (privateTarget != null) throw Failure("privacy_active", "Private entry pauses remote screen access")
+            if (arguments.length > 32_768) throw Failure("invalid_arguments", "Arguments exceed the command limit")
+            val args = JSONObject(arguments)
+            val descriptors = fds ?: emptyArray()
+            val safeNames = names ?: emptyArray()
+            val result = apkInstaller.installFromFds(descriptors, safeNames, args)
+            JSONObject().put("ok", true).put("result", result).toString()
+        } catch (error: Exception) {
+            val code = when (error) {
+                is Failure -> error.code
+                is InstallFailure -> error.code
+                is SecurityException -> "permission_denied"
+                is IllegalArgumentException -> error.message?.takeIf { it.matches(Regex("[a-z_]+")) } ?: "invalid_arguments"
+                is IllegalStateException -> error.message?.takeIf { it.matches(Regex("[a-z_]+")) } ?: "shizuku_command_failed"
+                else -> "shizuku_command_failed"
+            }
+            JSONObject().put("ok", false).put("error", JSONObject().put("code", code)
+                .put("message", when (error) {
+                    is Failure -> error.message
+                    is InstallFailure -> error.message
+                    else -> "The Shizuku install failed"
+                })).toString()
+        } finally {
+            fds?.forEach { runCatching { it.close() } }
+        }
     }
 
     private fun target(displayId: Int) {
@@ -1057,24 +1093,6 @@ class PrivilegedHandsService @Keep constructor(context: Context) : IHandsService
             process.destroy()
             if (activeProcess === process) activeProcess = null
             readers.shutdownNow()
-        }
-    }
-
-    private fun downloadUrlToFile(urlStr: String, dest: File) {
-        val url = java.net.URL(urlStr)
-        val conn = url.openConnection() as java.net.HttpURLConnection
-        conn.connectTimeout = 15_000
-        conn.readTimeout = 60_000
-        conn.instanceFollowRedirects = true
-        conn.requestMethod = "GET"
-        conn.connect()
-        if (conn.responseCode !in 200..299) {
-            throw Failure("download_failed", "HTTP ${conn.responseCode} while downloading APK from $urlStr")
-        }
-        conn.inputStream.use { input ->
-            dest.outputStream().use { output ->
-                input.copyTo(output)
-            }
         }
     }
 

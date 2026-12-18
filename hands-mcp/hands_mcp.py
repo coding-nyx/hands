@@ -636,6 +636,19 @@ class HandsClient:
                 return transfer_file(self, arguments, push=name == "mobile_file_push")
             except TransferError as exc:
                 raise BridgeError(exc.code, exc.message, exc.hint) from None
+        if name == "mobile_app_install" and ("local_path" in arguments or "local_paths" in arguments):
+            from app_install import install_local_apps, AppInstallError
+            try:
+                return install_local_apps(
+                    self,
+                    arguments,
+                    lease_id,
+                    decode_response=decode_response,
+                    transport_error=transport_error,
+                    max_response_bytes=MAX_RESPONSE_BYTES,
+                )
+            except AppInstallError as exc:
+                raise BridgeError(exc.code, exc.message, exc.hint) from None
         if name == "mobile_click" and "text" in arguments:
             reply = self.call("mobile_snapshot", {})
             if reply.get("ok") is not True:
@@ -662,6 +675,8 @@ class HandsClient:
         if lease_id:
             payload["lease_id"] = lease_id
         timeout = 125.0 if name == "mobile_files" else None
+        if name == "mobile_app_install":
+            timeout = max(self.timeout, arguments.get("timeout_ms", 180000) / 1000 + 15, 195.0)
         if name == "mobile_arm":
             timeout = max(self.timeout, ARM_TIMEOUT_SECONDS)
         if name == "mobile_speak" and arguments.get("wait_ms", 0):

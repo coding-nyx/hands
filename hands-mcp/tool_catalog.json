@@ -1707,46 +1707,166 @@
     },
     {
       "name": "mobile_app_install",
-      "description": "Install an Android application (.apk). When Shizuku is connected, performs a silent background install with runtime permissions auto-granted (pm install -r -d -g) with zero user prompts. When Shizuku is unavailable, launches the system PackageInstaller sheet (or Play Store for package ids). Requires ARMED.",
+      "description": "Install an Android application (.apk, split APKs, or .apks/.xapk/.apkm bundle) from a host file, device file, HTTP/HTTPS URL, F-Droid package, GitHub release, or Play Store. With Shizuku connected, performs an atomic silent session install (pm install-create/write/commit) with zero user prompts. Without Shizuku, uses Android PackageInstaller.Session (supporting split APKs, URL downloads, and silent updates for Hands-installed apps). Requires ARMED.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "path": {
             "type": "string",
-            "description": "Local file path to the APK on device (e.g. /sdcard/Download/app.apk)."
+            "description": "On-device file path to an APK or bundle (.apk, .apks, .xapk, .apkm)."
+          },
+          "paths": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1,
+            "maxItems": 32,
+            "description": "Multiple on-device APK paths for a split-APK install."
+          },
+          "local_path": {
+            "type": "string",
+            "description": "Absolute path to an APK or bundle (.apk, .apks, .xapk, .apkm) on the host machine. Hands MCP streams it directly to the phone's private staging endpoint (/v1/install/upload) and installs it."
+          },
+          "local_paths": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1,
+            "maxItems": 32,
+            "description": "Multiple absolute host APK paths for a split-APK upload and install."
           },
           "url": {
             "type": "string",
-            "description": "HTTP/HTTPS download URL for the APK. Hands will download and install it."
+            "description": "HTTP/HTTPS download URL for an APK or bundle (.apk, .apks, .xapk, .apkm)."
+          },
+          "urls": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1,
+            "maxItems": 32,
+            "description": "Multiple HTTP/HTTPS URLs for a split-APK install."
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "apk",
+              "bundle",
+              "fdroid",
+              "github",
+              "play_store"
+            ],
+            "description": "Optional explicit source selector (usually inferred from provided arguments)."
+          },
+          "fdroid_package": {
+            "type": "string",
+            "description": "Package ID to resolve and install directly from F-Droid (or a custom F-Droid repo via repo_url)."
+          },
+          "repo_url": {
+            "type": "string",
+            "description": "Optional F-Droid repository base URL (defaults to https://f-droid.org)."
+          },
+          "version_code": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Optional specific versionCode when resolving from F-Droid."
+          },
+          "github_repo": {
+            "type": "string",
+            "description": "GitHub repository in owner/repo format to resolve the best matching APK/bundle release asset."
+          },
+          "release_tag": {
+            "type": "string",
+            "description": "Optional GitHub release tag (defaults to latest release)."
+          },
+          "asset_pattern": {
+            "type": "string",
+            "description": "Optional substring or glob pattern (e.g. '*arm64*.apk') to pick a specific GitHub release asset."
           },
           "package": {
             "type": "string",
-            "description": "Package name to open in Google Play Store / Galaxy Store as a fallback."
+            "description": "Package ID to open in Google Play Store (launches on the active target/agent display when Shizuku is bound), or used with source='fdroid'."
+          },
+          "sha256": {
+            "type": "string",
+            "description": "Optional 64-character hex SHA-256 digest to verify the APK/bundle before installing."
           },
           "grant_permissions": {
             "type": "boolean",
             "default": true,
-            "description": "Auto-grant all runtime permissions at install time (pm install -g). Shizuku only."
+            "description": "Auto-grant all runtime permissions at install time (pm install-create -g). Shizuku only."
           },
           "allow_downgrade": {
             "type": "boolean",
             "default": true,
-            "description": "Allow version downgrade (pm install -d). Shizuku only."
+            "description": "Allow version downgrade (pm install-create -d). Shizuku only."
           },
           "reinstall": {
             "type": "boolean",
             "default": true,
-            "description": "Keep existing app data when reinstalling/updating (pm install -r). Shizuku only."
+            "description": "Keep existing app data when reinstalling/updating (pm install-create -r). Shizuku only."
+          },
+          "allow_test_packages": {
+            "type": "boolean",
+            "default": true,
+            "description": "Allow installing testOnly/debug APKs (pm install-create -t). Shizuku only."
+          },
+          "bypass_low_target_sdk": {
+            "type": "boolean",
+            "default": true,
+            "description": "Pass --bypass-low-target-sdk-block on Android 14+ for older APKs. Shizuku only."
+          },
+          "installer_package": {
+            "type": "string",
+            "description": "Optional installer package attribution (pm install-create -i). Shizuku only."
+          },
+          "require_silent": {
+            "type": "boolean",
+            "default": false,
+            "description": "If true and Shizuku is unavailable, abort with user_interaction_required instead of prompting the user when Android requires confirmation."
           },
           "allow_primary_handoff": {
             "type": "boolean",
             "default": false,
-            "description": "Explicitly permit PackageInstaller to open the user's primary phone display when target=agent."
+            "description": "Explicitly permit PackageInstaller or Play Store to open the user's primary phone display when target=agent and Shizuku is unavailable."
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "minimum": 15000,
+            "maximum": 300000,
+            "default": 180000,
+            "description": "Maximum time in milliseconds to wait for download and package installation (15000-300000)."
           }
         },
         "additionalProperties": false
       },
       "action": "device.apps.install"
+    },
+    {
+      "name": "mobile_app_install_history",
+      "description": "List recent agent app installations recorded by Hands (package, label, version, source, mode, agent client, timestamp, and outcome). Passive.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 20,
+            "description": "Maximum number of recent install records to return (1-50)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "action": "device.apps.install_history",
+      "passive": true
     },
     {
       "name": "mobile_calendar_list",

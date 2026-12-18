@@ -55,6 +55,17 @@ Retrieves real-time status of the device, arm state, work screen target, battery
       "display_generation": 1,
       "stream_path": "/v1/stream"
     },
+    "app_install": {
+      "ready": true,
+      "silent_available": true,
+      "silent_updates_available": true,
+      "mode": "shizuku_session",
+      "unknown_sources_granted": true,
+      "supported_formats": ["apk", "apks", "xapk", "apkm", "split_apks"],
+      "supported_sources": ["path", "paths", "url", "urls", "upload", "fdroid", "github", "play_store"],
+      "upload_path": "/v1/install/upload",
+      "max_upload_bytes": 536870912
+    },
     "shizuku": {
       "installed": true,
       "running": true,
@@ -89,6 +100,31 @@ Submits a command to Hands. Requires a top-level `controller_id` and action-spec
   "arguments": {}
 }
 ```
+
+---
+
+### `POST /v1/install/upload`
+Streams a binary `.apk`, `.apks`, `.xapk`, `.apkm`, or `.zip` package directly from a host machine into Hands' private cache staging directory (up to 512 MiB, no `MANAGE_EXTERNAL_STORAGE` required) and returns an `upload_id` for `device.apps.install`.
+- **Headers**:
+  - `Authorization: Bearer <client_token>`
+  - `Content-Type: application/octet-stream` (or `application/vnd.android.package-archive`)
+  - `Content-Length: <bytes>` (1 .. 536,870,912)
+  - `X-Hands-Lease-Id: <active_lease_id>`
+  - `X-Hands-Controller-Id: <controller_id>`
+  - `X-Hands-Filename: <basename.apk|apks|xapk|apkm|zip>`
+  - `X-Hands-Sha256: <optional_64_hex_sha256>`
+- **Response**:
+  ```json
+  {
+    "ok": true,
+    "result": {
+      "upload_id": "2c8d1f7c-...",
+      "filename": "app-debug.apk",
+      "bytes": 14820352,
+      "sha256": "..."
+    }
+  }
+  ```
 
 ---
 
@@ -241,14 +277,31 @@ Dismisses the lockscreen and optionally inputs a PIN.
 ### Application Lifecycle
 
 #### `device.apps.install`
-Installs an Android application (.apk). When Shizuku is connected, performs a silent background install with runtime permissions auto-granted (`pm install -r -d -g <path>`) with zero user prompts. When Shizuku is unavailable, launches the system `PackageInstaller` intent sheet or Play Store.
+Installs an Android application (single `.apk`, split APKs, or `.apks`/`.xapk`/`.apkm` bundle). When Shizuku is connected, performs an atomic silent session install (`pm install-create` / `pm install-write` / `pm install-commit`) with zero user prompts—passing private uploaded files over Binder `ParcelFileDescriptor`s. When Shizuku is unavailable, uses Android's `PackageInstaller.Session` API (supporting split APKs, URL downloads, and Android 12+ silent updates for Hands-installed apps). Protected packages (`app.hermes.hands`, Settings, PackageInstaller, PermissionController, and owner-protected apps) are refused fail-closed across every split APK.
 - **Arguments**:
-  - `path` (*string*, optional): Local filesystem path to the APK (e.g. `/sdcard/Download/app.apk`).
-  - `url` (*string*, optional): Remote HTTP/HTTPS URL. Hands downloads the file to temporary storage and installs it.
-  - `package` (*string*, optional): Package ID fallback to open in Play Store / Galaxy Store.
-  - `grant_permissions` (*boolean*, optional, default: true): Auto-grant runtime permissions (Shizuku only).
-  - `allow_downgrade` (*boolean*, optional, default: true): Permit installing older versions (Shizuku only).
-  - `reinstall` (*boolean*, optional, default: true): Keep existing application data during update (Shizuku only).
+  - `path` / `paths` (*string* / *string[]*, optional): On-device file path(s) to an APK, split APKs, or `.apks`/`.xapk`/`.apkm` bundle.
+  - `local_path` / `local_paths` (*string* / *string[]*, optional, `hands-mcp` convenience): Host file path(s) automatically streamed via `POST /v1/install/upload` and installed.
+  - `upload_id` / `upload_ids` (*string* / *string[]*, optional): Staged upload ID(s) returned by `POST /v1/install/upload`.
+  - `url` / `urls` (*string* / *string[]*, optional): Remote HTTP/HTTPS URL(s) to an APK or bundle (supports cross-scheme redirects).
+  - `fdroid_package` (*string*, optional): Resolve and install directly from F-Droid (optionally with `repo_url` and `version_code`).
+  - `github_repo` (*string*, optional): Resolve and install the best ABI-matching APK/bundle asset from a GitHub Release (`owner/repo`, optionally with `release_tag` and `asset_pattern`).
+  - `package` (*string*, optional): Package ID to open in Google Play Store on the active target/agent display (or used with `source="fdroid"`).
+  - `source` (*string*, optional): `"auto"` | `"apk"` | `"bundle"` | `"fdroid"` | `"github"` | `"play_store"`.
+  - `sha256` (*string*, optional): Expected 64-character hex SHA-256 checksum for verification before install.
+  - `grant_permissions` (*boolean*, optional, default: true): Auto-grant runtime permissions (`-g`, Shizuku only).
+  - `allow_downgrade` (*boolean*, optional, default: true): Permit installing older versions (`-d`, Shizuku only).
+  - `reinstall` (*boolean*, optional, default: true): Keep existing application data during update (`-r`, Shizuku only).
+  - `allow_test_packages` (*boolean*, optional, default: true): Allow installing `testOnly` debug builds (`-t`, Shizuku only).
+  - `bypass_low_target_sdk` (*boolean*, optional, default: true): Pass `--bypass-low-target-sdk-block` on Android 14+ (Shizuku only).
+  - `installer_package` (*string*, optional): Optional installer package attribution (`-i`, Shizuku only).
+  - `require_silent` (*boolean*, optional, default: false): Abort with `user_interaction_required` if Android requires confirmation when Shizuku is unavailable.
+  - `allow_primary_handoff` (*boolean*, optional, default: false): Explicitly permit non-Shizuku confirmation or Play Store handoff on the primary display when `target=agent`.
+  - `timeout_ms` (*integer*, optional, default: 180000, range 15000–300000): Max download + install timeout.
+
+#### `device.apps.install_history`
+Passive read-only endpoint returning recent agent app installations recorded by Hands (`package`, `app_label`, `version_name`, `version_code`, `source`, `mode`, `client`, `success`, `silent`, `split_count`, `timestamp_ms`, and any error).
+- **Arguments**:
+  - `limit` (*integer*, optional, default: 20, range 1–50).
 
 #### `device.apps.uninstall`
 Uninstalls an application. When Shizuku is connected and `silent: true`, removes the package silently in background via `pm uninstall`. Otherwise, triggers the system confirmation dialog.

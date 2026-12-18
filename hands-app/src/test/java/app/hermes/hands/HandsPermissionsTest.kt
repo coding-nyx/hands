@@ -35,6 +35,8 @@ class HandsPermissionsTest {
         val context = RuntimeEnvironment.getApplication()
         assertEquals(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, MobilePermissions.settings(context, "files").action)
         assertEquals("package:${context.packageName}", MobilePermissions.settings(context, "files").dataString)
+        assertEquals(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, MobilePermissions.settings(context, "install_packages").action)
+        assertEquals("package:${context.packageName}", MobilePermissions.settings(context, "install_packages").dataString)
         assertEquals(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS, MobilePermissions.settings(context, "notifications").action)
         assertEquals(Settings.ACTION_ACCESSIBILITY_SETTINGS, MobilePermissions.settings(context, "accessibility").action)
         assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, MobilePermissions.settings(context, "sms_read").action)

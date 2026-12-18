@@ -53,6 +53,8 @@ object MobilePermissions {
             HandsPermission("calendar", "Calendar", "Read events. Adding one opens your calendar.", granted(Manifest.permission.READ_CALENDAR)),
             HandsPermission("location", "Location", "Last known location. Never tracks you.", granted(Manifest.permission.ACCESS_COARSE_LOCATION)),
             HandsPermission("files", "Shared files", "Shared storage. Private app files stay blocked.", Environment.isExternalStorageManager(), true),
+            HandsPermission("install_packages", "Install unknown apps", "Install APKs and silent updates when Shizuku is off",
+                runCatching { context.packageManager.canRequestPackageInstalls() }.getOrDefault(false), true),
             HandsPermission("notifications", "Notification access", "Only apps you choose in Alerts", nls, true),
             HandsPermission("usage", "App usage", "Which apps you used recently", usage, true),
             HandsPermission("dnd", "Do Not Disturb", "Turn interruptions on or off", context.getSystemService(NotificationManager::class.java).isNotificationPolicyAccessGranted, true),
@@ -79,6 +81,7 @@ object MobilePermissions {
         }
     fun settings(context: Context, id: String): Intent = when (id) {
         "files" -> Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${context.packageName}"))
+        "install_packages" -> Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
         "notifications" -> Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
         "usage" -> Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
         "dnd" -> Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
