@@ -6,6 +6,7 @@ import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.view.Surface
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -20,13 +21,75 @@ data class ShizukuStatus(
     val message: String = "Shizuku is optional",
 )
 
+/** Tracks UserService bind attempts so a dead OEM starter never leaves Hands stuck on "Connecting". */
+internal class ShizukuBindWatchdog(
+    private val clock: () -> Long = SystemClock::elapsedRealtime,
+    private val timeoutMs: Long = ShizukuController.CONNECT_TIMEOUT_MS,
+    private val retryBackoffMs: Long = ShizukuController.AUTO_RETRY_BACKOFF_MS,
+) {
+    @Volatile var connecting: Boolean = false
+        private set
+    @Volatile var timedOut: Boolean = false
+        private set
+    @Volatile private var connectingSinceMs: Long = 0L
+    @Volatile private var lastFailureMs: Long = 0L
+
+    fun onStartBind() {
+        connecting = true
+        timedOut = false
+        connectingSinceMs = clock()
+    }
+
+    fun onBound() {
+        connecting = false
+        timedOut = false
+        connectingSinceMs = 0L
+    }
+
+    fun onDisconnected() {
+        connecting = false
+        connectingSinceMs = 0L
+    }
+
+    fun onBindFailure() {
+        connecting = false
+        timedOut = true
+        connectingSinceMs = 0L
+        lastFailureMs = clock()
+    }
+
+    fun onReset() {
+        connecting = false
+        timedOut = false
+        connectingSinceMs = 0L
+        lastFailureMs = 0L
+    }
+
+    /** Returns true if an in-flight bind just expired and should be unbound. */
+    fun checkTimeout(alive: Boolean): Boolean {
+        if (connecting && !alive && connectingSinceMs > 0L && clock() - connectingSinceMs >= timeoutMs) {
+            onBindFailure()
+            return true
+        }
+        return false
+    }
+
+    fun shouldAutoConnect(running: Boolean, granted: Boolean, alive: Boolean): Boolean {
+        if (!running || !granted || alive || connecting) return false
+        return !timedOut || clock() - lastFailureMs >= retryBackoffMs
+    }
+}
+
 /** Application-scoped client. Permission requests are local UI actions only. */
-class ShizukuController(context: Context) : AutoCloseable {
+class ShizukuController(
+    context: Context,
+    clock: () -> Long = SystemClock::elapsedRealtime,
+) : AutoCloseable {
     private val context = context.applicationContext
     private val mutableStatus = MutableStateFlow(ShizukuStatus())
     val status: StateFlow<ShizukuStatus> = mutableStatus
     @Volatile private var service: IHandsService? = null
-    @Volatile private var connecting = false
+    private val bindWatchdog = ShizukuBindWatchdog(clock)
     // Debug APKs can retain versionCode=1. Change the UserService version on EVERY install
     // so a shell-owned helper from an older APK never keeps running stale control code.
     private val installedVersion = runCatching {
@@ -38,26 +101,31 @@ class ShizukuController(context: Context) : AutoCloseable {
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             service = IHandsService.Stub.asInterface(binder)
-            connecting = false
+            bindWatchdog.onBound()
             refresh()
         }
         override fun onServiceDisconnected(name: ComponentName?) {
             service = null
-            connecting = false
+            bindWatchdog.onDisconnected()
             refresh()
         }
     }
     private val received = Shizuku.OnBinderReceivedListener {
+        bindWatchdog.onReset()
         refresh()
         autoConnectIfPermitted()
     }
     private val dead = Shizuku.OnBinderDeadListener {
         service = null
-        connecting = false
+        bindWatchdog.onReset()
         refresh()
     }
     private val permission = Shizuku.OnRequestPermissionResultListener { code, _ ->
-        if (code == REQUEST_CODE) { refresh(); if (mutableStatus.value.permissionGranted) connect() }
+        if (code == REQUEST_CODE) {
+            bindWatchdog.onReset()
+            refresh()
+            if (mutableStatus.value.permissionGranted) connect()
+        }
     }
 
     init {
@@ -69,9 +137,9 @@ class ShizukuController(context: Context) : AutoCloseable {
     }
 
     fun autoConnectIfPermitted() {
-        if (mutableStatus.value.running && mutableStatus.value.permissionGranted && service?.asBinder()?.isBinderAlive != true && !connecting) {
-            runCatching { connect() }
-        }
+        val st = mutableStatus.value
+        if (!bindWatchdog.shouldAutoConnect(st.running, st.permissionGranted, service?.asBinder()?.isBinderAlive == true)) return
+        runCatching { connect() }
     }
 
     fun refresh() {
@@ -79,14 +147,22 @@ class ShizukuController(context: Context) : AutoCloseable {
         val installed = running || runCatching { context.packageManager.getPackageInfo("moe.shizuku.privileged.api", 0); true }.getOrDefault(false)
         val granted = running && runCatching { Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED }.getOrDefault(false)
         val supported = running && runCatching { Shizuku.getVersion() >= 13 }.getOrDefault(false)
-        mutableStatus.value = ShizukuStatus(installed, running, granted, service?.asBinder()?.isBinderAlive == true,
+        val alive = service?.asBinder()?.isBinderAlive == true
+        if (bindWatchdog.checkTimeout(alive)) {
+            runCatching { Shizuku.unbindUserService(args, connection, true) }
+        }
+        if (!running || !granted) {
+            bindWatchdog.onReset()
+        }
+        mutableStatus.value = ShizukuStatus(installed, running, granted, alive,
             when {
                 !installed -> "Install Shizuku to enable the privileged backend"
                 !running -> "Start Shizuku using Wireless debugging"
                 !supported -> "Update Shizuku to version 13 or newer"
                 !granted -> "Allow Hands in Shizuku"
-                service != null -> "Shizuku backend connected"
-                connecting -> "Connecting to Shizuku"
+                alive -> "Shizuku backend connected"
+                bindWatchdog.connecting -> "Connecting to Shizuku"
+                bindWatchdog.timedOut -> "Shizuku engine failed to start. Update Shizuku for this Android ROM or switch to Accessibility."
                 else -> "Shizuku is ready to connect"
             })
     }
@@ -104,10 +180,10 @@ class ShizukuController(context: Context) : AutoCloseable {
         check(status.value.permissionGranted) { "shizuku_permission_denied" }
         check(Shizuku.getVersion() >= 13) { "shizuku_version_unsupported" }
         if (service?.asBinder()?.isBinderAlive == true) return
-        if (!connecting) {
-            connecting = true
+        if (!bindWatchdog.connecting) {
+            bindWatchdog.onStartBind()
             try { Shizuku.bindUserService(args, connection) } catch (error: RuntimeException) {
-                connecting = false
+                bindWatchdog.onBindFailure()
                 refresh()
                 throw error
             }
@@ -185,7 +261,7 @@ class ShizukuController(context: Context) : AutoCloseable {
 
     override fun close() {
         service = null
-        connecting = false
+        bindWatchdog.onReset()
         runCatching { Shizuku.unbindUserService(args, connection, true) }
         Shizuku.removeBinderReceivedListener(received)
         Shizuku.removeBinderDeadListener(dead)
@@ -198,5 +274,7 @@ class ShizukuController(context: Context) : AutoCloseable {
         const val CAPTURE_FAILED = 0
         const val CAPTURE_OK = 1
         const val CAPTURE_SECURE_WINDOW = 2
+        internal const val CONNECT_TIMEOUT_MS = 8_000L
+        internal const val AUTO_RETRY_BACKOFF_MS = 30_000L
     }
 }

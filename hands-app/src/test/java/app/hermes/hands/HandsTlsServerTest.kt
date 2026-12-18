@@ -70,6 +70,22 @@ class HandsTlsServerTest {
         }
     }
 
+    @Test fun pairingAcceptsSpacedAndHyphenatedCodesDisplayedOnPhone() {
+        val seen = mutableListOf<String>()
+        server(pair = { body, _ ->
+            seen += body.getString("code")
+            ok(JSONObject().put("token", "test-token").put("client_id", "one").put("label", "Agent"))
+        }) { host ->
+            assertTrue(request(host, "POST", "/v1/pair", "Content-Type: application/json\r\n",
+                "{\"code\":\"1234 5678\",\"client_name\":\"Agent\"}").startsWith("HTTP/1.1 200"))
+            assertTrue(request(host, "POST", "/v1/pair", "Content-Type: application/json\r\n",
+                "{\"code\":\"1234-5678\",\"client_name\":\"Agent\"}").startsWith("HTTP/1.1 200"))
+            assertTrue(request(host, "POST", "/v1/pair", "Content-Type: application/json\r\n",
+                "{\"code\":\"1234 56789\",\"client_name\":\"Agent\"}").startsWith("HTTP/1.1 400"))
+            assertEquals(listOf("12345678", "12345678"), seen)
+        }
+    }
+
     @Test fun pairingRejectsMalformedCodeNamesAndExtraFieldsBeforeCallback() {
         val calls = AtomicInteger()
         server(pair = { _, _ -> calls.incrementAndGet(); ok() }) { host ->

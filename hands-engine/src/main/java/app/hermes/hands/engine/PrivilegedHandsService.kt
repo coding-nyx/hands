@@ -188,19 +188,12 @@ class PrivilegedHandsService @Keep constructor(context: Context) : IHandsService
                     val colorSpace = bufferClass.getMethod("getColorSpace").invoke(buffer) as android.graphics.ColorSpace
                     val wrapped = Bitmap.wrapHardwareBuffer(hardware, colorSpace) ?: return@runCatching ShizukuController.CAPTURE_FAILED
                     try {
-                        val renderedHardware = runCatching {
-                            val canvas = surface.lockHardwareCanvas()
-                            try {
-                                drawCapturedFrame(canvas, wrapped, cursorX, cursorY)
-                            } finally {
-                                surface.unlockCanvasAndPost(canvas)
-                            }
-                            true
-                        }.getOrDefault(false)
-                        if (renderedHardware) return@runCatching ShizukuController.CAPTURE_OK
-
+                        // Use software canvas blit instead of lockHardwareCanvas(): in a shell app_process
+                        // UserService, hwui RenderThread aborts natively (SIGABRT) if the target Surface
+                        // tears down mid-frame.
                         val swBitmap = wrapped.copy(Bitmap.Config.ARGB_8888, false) ?: return@runCatching ShizukuController.CAPTURE_FAILED
                         try {
+                            if (!surface.isValid) return@runCatching ShizukuController.CAPTURE_FAILED
                             val canvas = surface.lockCanvas(null)
                             try {
                                 drawCapturedFrame(canvas, swBitmap, cursorX, cursorY)

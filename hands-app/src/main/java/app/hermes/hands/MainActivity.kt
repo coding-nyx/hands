@@ -721,6 +721,10 @@ private fun ClientsTab(
 
     GroupedSection("Connect an agent", padded = true) {
         Text("Let an agent on another computer use this phone. You approve every new agent.", style = CompanionType.Body)
+        sessionNotice(state)?.let { notice ->
+            Text(notice, style = CompanionType.Secondary.copy(color = CompanionColor.Danger),
+                modifier = Modifier.testTag("hands.clients.notice"))
+        }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(CompanionSpace.Sm), verticalArrangement = Arrangement.spacedBy(CompanionSpace.Sm)) {
             ActionButton("Pair an agent", onPair, Modifier.testTag("hands.remote.pair"), ActionKind.PRIMARY,
                 enabled = remote.enabled)

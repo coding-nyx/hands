@@ -48,6 +48,7 @@ class HandsHostService : Service(), AgentScreenHost {
     private var wake: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var lastNotificationKey: String? = null
     private val tick = object : Runnable {
         override fun run() {
             runtime.refresh()
@@ -68,7 +69,7 @@ class HandsHostService : Service(), AgentScreenHost {
                 (state.backend == "hybrid" && !accessibilityReady)
             val engine = runtime.shizuku.status.value
             if (state.serving && engine.running && engine.permissionGranted && !engine.bound) {
-                runCatching { runtime.shizuku.connect(waitMs = 0) }
+                runCatching { runtime.shizuku.autoConnectIfPermitted() }
             }
             if (state.consent && (runtime.screenControlExpected() || state.displayId > 0) && needsShizuku && (!engine.bound && !engine.running || !engine.permissionGranted)) runtime.stopSession()
             if (state.consent && (((runtime.screenControlExpected() && state.backend == "accessibility") && !accessibilityReady) ||
@@ -97,7 +98,11 @@ class HandsHostService : Service(), AgentScreenHost {
                 runCatching { wifiLock?.release() }
                 wifiLock = null
             }
-            getSystemService(NotificationManager::class.java).notify(ID, notification())
+            val (key, built) = buildNotification()
+            if (key != lastNotificationKey) {
+                lastNotificationKey = key
+                getSystemService(NotificationManager::class.java).notify(ID, built)
+            }
             main.postDelayed(this, 1000)
         }
     }
@@ -105,7 +110,9 @@ class HandsHostService : Service(), AgentScreenHost {
     override fun onCreate() {
         super.onCreate()
         getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(CHANNEL, "Hands control", NotificationManager.IMPORTANCE_LOW))
-        startForeground(ID, notification())
+        val (initialKey, initialNotification) = buildNotification()
+        lastNotificationKey = initialKey
+        startForeground(ID, initialNotification)
         runtime.screenHost = this
         try { runtime.startServer() }
         catch (_: Exception) { runtime.message("Couldn't start Hands. Another app may be using its local port (8765)."); stopSelf(); return }
@@ -165,12 +172,14 @@ class HandsHostService : Service(), AgentScreenHost {
             networkCallback = cb
         }
     }
-    private fun notification(): Notification {
+    private fun buildNotification(): Pair<String, Notification> {
         val stop = PendingIntent.getService(this, 1, Intent(this, HandsHostService::class.java).setAction(DISARM), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val open = PendingIntent.getActivity(this, 2, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val stopSharing = PendingIntent.getService(this, 3, Intent(this, HandsHostService::class.java).setAction("hands.STOP_NOTIFICATIONS"), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val stopStream = PendingIntent.getService(this, 4, Intent(this, HandsHostService::class.java).setAction(STOP_STREAM), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val st = runtime.state.value
+        val sharingOn = runtime.notifications.state.value.enabled
+        val remoteOn = runtime.remoteAccess.value.enabled
         val title = when {
             st.streaming -> "Hands · live video streaming"
             st.armed -> "Hands · agent in control"
@@ -181,16 +190,18 @@ class HandsHostService : Service(), AgentScreenHost {
             st.streaming -> "${st.client} · ${st.streamSummary ?: "live stream"}"
             st.armed -> "${st.client} · ${if (st.target == "agent") "separate screen" else "your screen"}"
             st.consent -> "Waiting for an agent · tap Stop control to end"
-            runtime.notifications.state.value.enabled -> "Notification sharing on · tap Stop sharing to pause"
-            runtime.remoteAccess.value.enabled -> "Ready for an agent · remote access on"
+            sharingOn -> "Notification sharing on · tap Stop sharing to pause"
+            remoteOn -> "Ready for an agent · remote access on"
             else -> "Ready for an agent on this phone"
         }
-        return NotificationCompat.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_hands)
+        val key = "$title|$text|${st.streaming}|$sharingOn"
+        val notification = NotificationCompat.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_hands)
             .setContentTitle(title)
             .setContentText(text)
             .setOngoing(true).setContentIntent(open).addAction(0, "Stop control", stop)
             .also { if (st.streaming) it.addAction(0, "Stop stream", stopStream) }
-            .also { if (runtime.notifications.state.value.enabled) it.addAction(0, "Stop sharing", stopSharing) }.build()
+            .also { if (sharingOn) it.addAction(0, "Stop sharing", stopSharing) }.build()
+        return key to notification
     }
 
     override fun start(width: Int, height: Int, density: Int): Int {

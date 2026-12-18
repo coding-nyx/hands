@@ -156,7 +156,10 @@ class HandsHttpServer(
             val body = when {
                 isPair -> jsonBody(2048).also {
                     require(it.keys().asSequence().toSet() == setOf("code", "client_name"))
-                    require(it.opt("code") is String && it.getString("code").matches(Regex("[0-9]{8}")))
+                    val rawCode = it.opt("code") as? String ?: throw IllegalArgumentException("Pairing code is required")
+                    val normalizedCode = rawCode.filterNot { ch -> ch.isWhitespace() || ch == '-' }
+                    require(rawCode.length <= 32 && normalizedCode.matches(Regex("[0-9]{8}")))
+                    it.put("code", normalizedCode)
                     val name = it.opt("client_name") as? String ?: throw IllegalArgumentException("Client name is required")
                     require(name.trim().isNotEmpty() && name.length <= 100 && name.none { char -> char.code < 32 || char.code == 127 })
                     it.put("client_name", name.trim())
